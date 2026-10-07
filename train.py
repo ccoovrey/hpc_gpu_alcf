@@ -20,7 +20,7 @@ dataloader = DataLoader(dataset, batch_size=32, shuffle=True)
 # 2. Define a simple Multi-Layer Perceptron (MLP) model
 class SimpleModel(nn.Module):
     def __init__(self):
-        super(SimpleModel, __init__ me).__init__()
+        super(SimpleModel, self).__init__()
         self.fc1 = nn.Linear(10, 32)
         self.relu = nn.ReLU()
         self.fc2 = nn.Linear(32, 1)
