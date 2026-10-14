@@ -1,6 +1,6 @@
 #!/bin/bash -l
 #PBS -N pytorch_simple_test
-#PBS -l select=1:system=polaris
+#PBS -l select=1:ngpus=4 
 #PBS -l walltime=00:10:00
 #PBS -q debug
 #PBS -A PIGAN
@@ -15,10 +15,13 @@ module use /soft/modulefiles
 module load conda
 conda activate
 
+# number of gpus per node on polaris
+N_GPUS=4
+
 # Print job setup details
 echo "Job ID: ${PBS_JOBID}"
 echo "Running on node: $(hostname)"
 echo "Using Python: $(which python)"
 
-# Execute training script
-python train.py
+# Execute training script using torchrun for multi-gpu
+torchrun --nproc_per_node=${N_GPUS} multigpu_train.py
