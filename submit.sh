@@ -11,6 +11,7 @@
 cd ${PBS_O_WORKDIR}
 
 # Load standard ALCF PyTorch module/Conda environment
+module use /soft/modulefiles
 module load conda
 conda activate
 
