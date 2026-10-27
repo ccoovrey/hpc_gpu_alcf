@@ -4,7 +4,7 @@
 #PBS -l walltime=00:10:00
 #PBS -q debug
 #PBS -A PIGAN
-#PBS -l filesystems=home:eagle
+#PBS -l filesystems=home
 #PBS -j oe
 
 # Change directory to where the job was submitted from
