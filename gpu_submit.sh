@@ -10,10 +10,11 @@
 # Change directory to where the job was submitted from
 cd ${PBS_O_WORKDIR}
 
-# Load standard ALCF PyTorch module/Conda environment
-module use /soft/modulefiles
-module load conda
-conda activate
+# Load standard ALCF environment
+module load frameworks
+
+# activate uv virtual environment
+source .venv/bin/activate
 
 # Print job setup details
 echo "Job ID: ${PBS_JOBID}"

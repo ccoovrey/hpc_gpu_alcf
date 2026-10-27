@@ -10,10 +10,11 @@
 # Change directory to where the job was submitted from
 cd ${PBS_O_WORKDIR}
 
-# Load standard ALCF PyTorch module/Conda environment
-module use /soft/modulefiles
-module load conda
-conda activate
+# Load standard ALCF environment
+module load frameworks
+
+# activate uv virtual environment
+source .venv/bin/activate
 
 # number of gpus per node on polaris
 N_GPUS=4
@@ -24,4 +25,4 @@ echo "Running on node: $(hostname)"
 echo "Using Python: $(which python)"
 
 # Execute training script using torchrun for multi-gpu
-torchrun --nproc_per_node=${N_GPUS} multigpu_train.py
+torchrun --nproc_per_node=${N_GPUS} multigpu_polaris.py
