@@ -1,4 +1,5 @@
 pytorch_simple_test.*
 .xpu_venv/
 .env
-__pycache__/*
+**/__pycache__/
+*.pyc
