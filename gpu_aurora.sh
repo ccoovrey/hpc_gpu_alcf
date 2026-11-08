@@ -1,10 +1,10 @@
 #!/bin/bash -l
-#PBS -N pytorch_simple_test
+#PBS -N singlegpu_aurora
 #PBS -l select=1
 #PBS -l walltime=00:10:00
 #PBS -q debug
 #PBS -A PIGAN
-#PBS -l filesystems=home
+#PBS -l filesystems=flare
 #PBS -j oe
 
 # Change directory to where the job was submitted from

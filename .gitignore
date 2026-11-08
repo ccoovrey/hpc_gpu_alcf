@@ -3,3 +3,5 @@ pytorch_simple_test.*
 .env
 **/__pycache__/
 *.pyc
+singlegpu_polaris.*
+singlegpu_aurora.*
