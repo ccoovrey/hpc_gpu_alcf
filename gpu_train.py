@@ -91,13 +91,13 @@ def main():
     Loss_CSV_Path, Model_Path = model_paths(SKITTI_OUT, MODEL_NAME)
 
     # load data - both training, validation coming from one dataset
-    train_loader, val_loader, _ = get_loaders(
+    train_loader, val_loader, _, _ = get_loaders(
         TVS_SET,
         MODALITY,       # 'D', 'DI', 'DL', 'DM', 'DLI', 'DLIM'
         MOD_PATHS,      # Dictionary containing all possible paths
         batch_size,
-        2,
-        True,
+        num_workers=2,
+        pin_memory=True,
     )
 
     model = UNET_V2(in_channels=IN_CHANNELS,

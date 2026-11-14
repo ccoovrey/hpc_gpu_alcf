@@ -5,6 +5,7 @@ import torch.nn as nn
 import torchvision
 import random
 from torch.utils.data import DataLoader
+from torch.utils.data.distributed import DistributedSampler
 from PIL import Image
 import numpy as np
 import matplotlib.pyplot as plt
@@ -38,7 +39,7 @@ def inspect_activations(model, sample_input, bool_ddpm=False, bool_fm=False):
     for name, layer in model.named_modules():
         if isinstance(layer, nn.Conv2d) or "down" in name or "up" in name:
             layer.register_forward_hook(get_activation(name))
-        
+
     # run a single forward pass
     if bool_ddpm or bool_fm:
         # dummy time
@@ -56,7 +57,7 @@ def inspect_activations(model, sample_input, bool_ddpm=False, bool_fm=False):
     else:
         _ = model(sample_input)
     return activations
-	
+
 def create_features_target(mod_paths, scene, device):
 	'''
 	create features and target from input path and scene inputs:
@@ -64,7 +65,7 @@ def create_features_target(mod_paths, scene, device):
 	+ scene     - string for scene image png
 
 	returns:
-	+ features  - tensor of features 
+	+ features  - tensor of features
 	+ target    - tensor of target
 	'''
 	depth_path = f"{mod_paths['test_depth_dir']}/{scene}.png"
@@ -72,10 +73,10 @@ def create_features_target(mod_paths, scene, device):
 	inc_path = f"{mod_paths['test_incidence_dir']}/{scene}.png"
 	mr_path = f"{mod_paths['test_reflect_dir']}/{scene}.png"
 	tgt_path = f"{mod_paths['test_intensity_dir']}/{scene}.png"
-	
+
 	depth = depth_transform(Image.open(depth_path).convert('RGB')).unsqueeze(0).to(device=device)
-	label = label_transform(Image.open(label_path).convert('RGB')).unsqueeze(0).to(device=device) 
-	incidence = incidence_transform(Image.open(inc_path).convert('RGB')).unsqueeze(0).to(device=device) 
+	label = label_transform(Image.open(label_path).convert('RGB')).unsqueeze(0).to(device=device)
+	incidence = incidence_transform(Image.open(inc_path).convert('RGB')).unsqueeze(0).to(device=device)
 	mr = reflect_transform(Image.open(mr_path).convert('L')).unsqueeze(0).to(device=device)
 	target = intensity_transform(Image.open(tgt_path).convert('L')).unsqueeze(0).to(device).detach().cpu()
 	target_for_svd = target.squeeze(0).squeeze(0)
@@ -91,7 +92,7 @@ def calculate_svd_energy(activation_tensor, bool_complex=False):
     """
     if bool_complex:
         dims = len(activation_tensor.shape)
-    
+
         if dims == 4:
             # [Batch, Channels, H, W] -> Flatten spatial dimensions: [Batch * Channels, H * W]
             b, c, h, w = activation_tensor.shape
@@ -105,14 +106,14 @@ def calculate_svd_energy(activation_tensor, bool_complex=False):
             flat_act = activation_tensor.numpy()
         else:
             # fallback for unexpected 1D or > 4D tensors
-            flat_act = activation_tensor.view(activation_tensor.shape[0], -1).numpy()   
+            flat_act = activation_tensor.view(activation_tensor.shape[0], -1).numpy()
     else:
         b, c, h, w = activation_tensor.shape
         flat_act = activation_tensor.view(-1, h * w).numpy()
-    
+
     # compute singular values
     _, s, _ = np.linalg.svd(flat_act, full_matrices=False)
-    
+
     # energy is proportional to the square of singular values
     energy = s**2
     # normalize for relative spectrum
@@ -121,7 +122,7 @@ def calculate_svd_energy(activation_tensor, bool_complex=False):
 
 def spectrum_energy_error(pred, target, band_len=21):
 	'''
-	creates low, mid and high frequency spectrum energy error 
+	creates low, mid and high frequency spectrum energy error
 	using prediction spectra vs. target
 	+ pred  -  prediction spectra
 	+ target - target spectra
@@ -319,6 +320,7 @@ def get_loaders(
     batch_size,
     num_workers=4,
     pin_memory=True,
+    sampler_artifacts=None
 	):
 
 	# Define which keys to extract based on the modality string
@@ -336,6 +338,13 @@ def get_loaders(
 		keys = ['depth_dir', 'label_dir', 'incidence_dir', 'reflect_dir', 'intensity_dir']
 	else:
 		raise ValueError("Modality not supported!")
+
+	def create_sampler(dataset, shuffle, sampler_artifacts):
+
+		return DistributedSampler(dataset, shuffle,
+                            	  num_replicas=sampler_artifacts['world_size'],
+								  rank=sampler_artifacts['global_rank']
+		)
 
 	def create_loader(subset_prefix, images, shuffle):
 		# Filter the main 'dirs' dict for the specific subset and modality keys
@@ -356,11 +365,38 @@ def get_loaders(
 			shuffle=shuffle,
 		)
 
-	train_loader = create_loader("train", tvs_set[0], shuffle=True)
+	def create_multi_loader(subset_prefix, images, shuffle):
+		# Filter the main 'dirs' dict for the specific subset and modality keys
+		# Example: creates {'depth_dir': dirs['train_depth_dir'], ...}
+		filtered_args = {k: dirs[f"{subset_prefix}_{k}"] for k in keys}
+
+		ds = LiDARDataset(
+			modality=modality,
+			images=images,
+			**filtered_args
+		)
+
+		sampler = DistributedSampler(ds, shuffle,
+                            	     num_replicas=sampler_artifacts['world_size'],
+								     rank=sampler_artifacts['global_rank']
+		)
+
+		return DataLoader(ds, batch_size=batch_size, num_workers=num_workers,
+			              pin_memory=pin_memory, shuffle=shuffle,
+						  sampler=sampler,
+		), sampler
+
+	if sampler_artifacts is None:
+		train_loader = create_loader("train", tvs_set[0], shuffle=True)
+		train_sampler = None
+	else:
+		train_loader, train_sampler = create_multi_loader("train", tvs_set[0],
+                                                    shuffle=True)
+
 	val_loader = create_loader("val", tvs_set[1], shuffle=False)
 	test_loader = create_loader("test", tvs_set[2], shuffle=False)
 
-	return train_loader, val_loader, test_loader
+	return train_loader, val_loader, test_loader, train_sampler
 
 # based on modality inputs the correct modality blending input paths
 def get_blending_loader(

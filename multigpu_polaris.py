@@ -111,20 +111,30 @@ def main():
     MOD_PATHS = mod_paths(SKITTI_INPUT)
     Loss_CSV_Path, Model_Path = model_paths(SKITTI_OUT, MODEL_NAME)
 
+    # Use DistributedSampler so each GPU gets a unique subset of data per epoch
+    sampler_artifacts = {
+        'world_size': world_size,
+        'global_rank': global_rank,
+    }
+
     # load data - both training, validation coming from one dataset
-    train_loader, val_loader, _ = get_loaders(
+    # no need to have test dataset
+    train_loader, val_loader, _, train_sampler = get_loaders(
         TVS_SET,
         MODALITY,       # 'D', 'DI', 'DL', 'DM', 'DLI', 'DLIM'
         MOD_PATHS,      # Dictionary containing all possible paths
         batch_size,
-        2,
-        True,
+        num_workers=2,
+        pin_memory=True,
+        sampler_artifacts=sampler_artifacts,
     )
 
-    # Use DistributedSampler so each GPU gets a unique subset of data per epoch
     '''
-    sampler = DistributedSampler(dataset, num_replicas=world_size, rank=global_rank, shuffle=True)
-    dataloader = DataLoader(dataset, batch_size=32, sampler=sampler)
+    sampler = DistributedSampler(dataset,
+                                 num_replicas=world_size,
+                                 rank=global_rank, shuffle=True)
+    '''
+    #dataloader = DataLoader(dataset, batch_size=32, sampler=sampler)
     '''
     # this might work!!
     train_sampler = DistributedSampler(train_loader, num_replicas=world_size,
@@ -135,9 +145,7 @@ def main():
                                   sampler=train_sampler)
     val_dataloader = DataLoader(val_loader, batch_size=batch_size,
                                 sampler=val_sampler)
-
     # simulated model
-    '''
     # 3. Define a simple Multi-Layer Perceptron (MLP) model
     class SimpleModel(nn.Module):
         def __init__(self):
@@ -191,7 +199,7 @@ def main():
         # Set epoch for sampler so shuffling works properly across epochs
         #sampler.set_epoch(epoch)
         train_sampler.set_epoch(epoch)
-        val_sampler.set_epoch(epoch)
+        #val_sampler.set_epoch(epoch)
 
         # previous simulated
         '''
@@ -209,9 +217,9 @@ def main():
 
             running_loss += loss.item() * inputs.size(0)
         '''
-        train_loss = train_fn(train_dataloader, model, optimizer, loss_fn, scaler,
+        train_loss = train_fn(train_loader, model, optimizer, loss_fn, scaler,
                               device=device, svd_filter=True)
-        val_loss = val_fn(val_dataloader, model, mse_loss_fn, device=device)
+        val_loss = val_fn(val_loader, model, mse_loss_fn, device=device)
 
         train_losses.append(train_loss)
         val_losses.append(val_loss)
