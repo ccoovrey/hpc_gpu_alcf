@@ -21,6 +21,7 @@ To activate for aurora single gpu:
 source .venv/bin/activate
 deactivate
 ```
+
 To setup for aurora for multi-gpu:
 ```bash
 # multi gpu

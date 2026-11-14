@@ -4,4 +4,5 @@ pytorch_simple_test.*
 **/__pycache__/
 *.pyc
 singlegpu_polaris.*
+multigpu_polaris.*
 singlegpu_aurora.*
