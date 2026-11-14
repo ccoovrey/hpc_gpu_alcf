@@ -1,8 +1,8 @@
 # utils
-import math
+#import math
 import torch
 import torch.nn as nn
-import torchvision
+#import torchvision
 import random
 from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
@@ -338,14 +338,6 @@ def get_loaders(
 		keys = ['depth_dir', 'label_dir', 'incidence_dir', 'reflect_dir', 'intensity_dir']
 	else:
 		raise ValueError("Modality not supported!")
-	'''
-	def create_sampler(dataset, shuffle, sampler_artifacts):
-
-		return DistributedSampler(dataset, shuffle,
-                            	  num_replicas=sampler_artifacts['world_size'],
-								  rank=sampler_artifacts['global_rank']
-		)
-	'''
 
 	def create_loader(subset_prefix, images, shuffle):
 		# Filter the main 'dirs' dict for the specific subset and modality keys
