@@ -338,13 +338,14 @@ def get_loaders(
 		keys = ['depth_dir', 'label_dir', 'incidence_dir', 'reflect_dir', 'intensity_dir']
 	else:
 		raise ValueError("Modality not supported!")
-
+	'''
 	def create_sampler(dataset, shuffle, sampler_artifacts):
 
 		return DistributedSampler(dataset, shuffle,
                             	  num_replicas=sampler_artifacts['world_size'],
 								  rank=sampler_artifacts['global_rank']
 		)
+	'''
 
 	def create_loader(subset_prefix, images, shuffle):
 		# Filter the main 'dirs' dict for the specific subset and modality keys
@@ -376,13 +377,13 @@ def get_loaders(
 			**filtered_args
 		)
 
-		sampler = DistributedSampler(ds, shuffle,
-                            	     num_replicas=sampler_artifacts['world_size'],
-								     rank=sampler_artifacts['global_rank']
+		sampler = DistributedSampler(ds, num_replicas=sampler_artifacts['world_size'],
+								     rank=sampler_artifacts['global_rank'],
+								     shuffle=shuffle
 		)
 
 		return DataLoader(ds, batch_size=batch_size, num_workers=num_workers,
-			              pin_memory=pin_memory, shuffle=shuffle,
+			              pin_memory=pin_memory, shuffle=False,
 						  sampler=sampler,
 		), sampler
 
