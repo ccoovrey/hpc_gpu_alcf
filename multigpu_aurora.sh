@@ -25,4 +25,4 @@ echo "Running on node: $(hostname)"
 echo "Using Python: $(which python)"
 
 # execute training using mpiexec for Intel XPU / oneCCL integration
-mpiexec -n ${N_GPUS} --ppn ${N_GPUS} python multigpu_aurora.py
+mpiexec -n ${N_GPUS} --ppn ${N_GPUS} python multigpu_aurora.py--epochs 1 --batch_size 64 --train 1000 --valid 1000

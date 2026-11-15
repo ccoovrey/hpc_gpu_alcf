@@ -1,8 +1,6 @@
 # utils
-#import math
 import torch
 import torch.nn as nn
-#import torchvision
 import random
 from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler

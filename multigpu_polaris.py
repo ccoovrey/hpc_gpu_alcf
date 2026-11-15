@@ -7,8 +7,6 @@ import torch.nn as nn
 import torch.optim as optim
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
-#from torch.utils.data import DataLoader, TensorDataset
-#from torch.utils.data.distributed import DistributedSampler
 from loss_functions import MaskedL2Loss
 from models.unet_v2_model import UNET_V2
 from train import train_fn, val_fn
@@ -121,7 +119,6 @@ def main():
         sampler_artifacts=sampler_artifacts,
     )
 
-    # model = SimpleModel().to(device)
     model = UNET_V2(in_channels=IN_CHANNELS,
                     out_channels=OUT_CHANNELS).to(device)
 
