@@ -1,9 +1,9 @@
 import argparse
 import os
-import dotenv import load_dotenv
+from dotenv import load_dotenv
 import pandas as pd
 import socket
-from mpi4py import MPI
+#from mpi4py import MPI
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -42,6 +42,7 @@ OUTPUT_INTENSITY = os.getenv("OUTPUT_INTENSITY")
 OUTPUT_MR = os.getenv("OUTPUT_MR")
 
 # initialize MPI communication
+'''
 comm = MPI.COMM_WORLD
 rank = comm.Get_rank()
 world_size = comm.Get_size()
@@ -72,6 +73,38 @@ os.environ["MASTER_PORT"] = "29500"    # available port
 comm.Barrier()
 
 # initialize process group with intel xccl backend
+dist.init_process_group(
+    backend="xccl",
+    init_method="env://",
+    rank=rank,
+    world_size=world_size
+)
+'''
+# ---------------------------------------------------------
+# Distributed Setup without mpi4py (using Aurora PALS / PMI env vars)
+# ---------------------------------------------------------
+rank = int(os.environ.get("PALS_RANKID", os.environ.get("PMI_RANK", 0)))
+world_size = int(os.environ.get("PALS_WORLD_SIZE", os.environ.get("PMI_SIZE", 1)))
+local_rank = int(os.environ.get("PALS_LOCAL_RANKID", os.environ.get("MPI_LOCALRANKID", rank % 4)))
+
+global_rank = rank
+
+os.environ["RANK"] = str(rank)
+os.environ["WORLD_SIZE"] = str(world_size)
+
+# Determine MASTER_ADDR and MASTER_PORT for PyTorch env:// init method
+if "MASTER_ADDR" not in os.environ:
+    if "PBS_NODEFILE" in os.environ:
+        # Read the first node from PBS_NODEFILE as the master node
+        with open(os.environ["PBS_NODEFILE"], "r") as f:
+            os.environ["MASTER_ADDR"] = f.readline().strip()
+    else:
+        os.environ["MASTER_ADDR"] = socket.gethostname()
+
+if "MASTER_PORT" not in os.environ:
+    os.environ["MASTER_PORT"] = "29500"  # available port
+
+# Initialize process group with Intel xccl backend
 dist.init_process_group(
     backend="xccl",
     init_method="env://",
