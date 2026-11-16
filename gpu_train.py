@@ -1,5 +1,6 @@
 import argparse
 import os
+from datetime import datetime
 from dotenv import load_dotenv
 import pandas as pd
 import torch
@@ -16,11 +17,21 @@ from utils import (
     set_seed,
     model_parameters
 )
+from hpc_metrics import (
+    get_dist_info,
+    sync_and_time,
+    series_level_scale_eff
+)
+# this is being used for multi-gpu
+import torch.distributed as dist
 
 set_seed(42)
 
 # load environment variables from .env file
 load_dotenv()
+
+# set date time for hpc comment
+now = datetime.now()
 
 # environment file parameters
 SKITTI_INPUT = os.getenv("SKITTI_INPUT")
@@ -72,6 +83,20 @@ def main():
     train_size = args.train
     valid_size = args.valid
 
+    ## setup hpc scaling thruput metrics
+    # treat CLI batch_size as Global Batch Size for Strong Scaling
+    global_batch_size = batch_size
+    # Optional: pass T_1 (seconds) when running N > 1 GPUs
+    # move to multi-gpu workflows!
+    #baseline_t1 = getattr(args, "baseline_t1", None)
+
+    rank, world_size, local_rank = get_dist_info()
+    is_main_process = (rank == 0)
+    # Maintain fixed global batch size across N GPUs
+    # more for multi-gpu
+    assert global_batch_size % world_size == 0, "Global batch size must be divisible by world_size"
+    local_batch_size = global_batch_size // world_size
+
     TVS_SET = (train_size, valid_size, 100)
 
     # for hpc its UNet-V2 skitti dlim, no blending
@@ -82,13 +107,25 @@ def main():
     OUT_CHANNELS = 1
 
     # Detect GPU (Polaris uses NVIDIA A100 GPUs)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"Using device: {device}")
     if torch.cuda.is_available():
-        print(f"Device Name: {torch.cuda.get_device_name(0)}")
+        device = torch.device(f"cuda:{local_rank}")
+        torch.cuda.set_device(device)
+    else:
+        device = torch.device("cpu")
+
+    if is_main_process:
+        print(f"Using device: {device} | World Size (N GPUs): {world_size}")
+        print(f"Global Batch Size: {global_batch_size} | Local Batch Size per GPU: {local_batch_size}")
+    if torch.cuda.is_available():
+        print(f"Device Name: {torch.cuda.get_device_name(device)}")
+
 
     MOD_PATHS = mod_paths(SKITTI_INPUT)
-    Loss_CSV_Path, Model_Path = model_paths(SKITTI_OUT, MODEL_NAME)
+    # hpc comment defining: type of gpu, num epochs, date time
+    hpc_comment = f"single_epochs_{num_epochs}_{now.strftime("%Y-%m-%d_%H:%M")}"
+    Loss_CSV_Path, Summary_CSV_Path, Model_Path = model_paths(SKITTI_OUT,
+                                                              MODEL_NAME,
+                                                              hpc_comment)
 
     # load data - both training, validation coming from one dataset
     train_loader, val_loader, _, _ = get_loaders(
@@ -110,42 +147,127 @@ def main():
     optimizer = optim.Adam(model.parameters(), lr=5e-4,
                            weight_decay=1e-5)
 
-    scaler = torch.amp.GradScaler(device)
+    scaler = torch.amp.GradScaler(device.type)
 
-    train_losses = []
-    val_losses = []
+    # training loss metrics
+    train_losses, val_losses = [], []
+    # scaling thruput metrics
+    epoch_train_times = []
+    epoch_samples_per_sec_gpu = []
 
     # Create a DataFrame to hold data
-    df = pd.DataFrame(columns=['Epoch', 'Train Loss', 'Validation Loss'])
+    df = pd.DataFrame(columns=[
+        'Epoch', 'Num_GPUs', 'Global_Batch_Size', 'Local_Batch_Size',
+        'Train Loss', 'Validation Loss', 'Train_Time_s', 'Val_Time_s',
+        'Total_Epoch_Time_s', 'Samples_Per_Sec_Per_GPU',
+        'Total_Samples_Per_Sec'
+    ])
+
     best_val_loss = float('inf')  # start with a high loss
-    print(f"Executing {MODEL_NAME} for {num_epochs} Training...")
+    if is_main_process:
+        print(f"Executing {MODEL_NAME} for {num_epochs} Training...")
+
+    # start series timer
+    # more for multi-gpu
+    if dist.is_initialized():
+        dist.barrier()
+    series_start_time = sync_and_time(device)
 
     for epoch in range(1, num_epochs + 1):
-        print(f"Epoch {epoch+1} of {num_epochs}")
+        # this is for multi-gpu, take out later
+        '''
+        if hasattr(train_loader, "sampler") and hasattr(train_loader.sampler, "set_epoch"):
+            train_loader.sampler.set_epoch(epoch)
+        '''
 
+        if is_main_process:
+            print(f"Epoch {epoch} of {num_epochs}")
+
+        # measure training phase
+        t0_train = sync_and_time(device)
         train_loss = train_fn(train_loader, model, optimizer, loss_fn, scaler,
                               device=device, svd_filter=True)
+        t1_train = sync_and_time(device)
+        train_time = t1_train - t0_train
+
+        # measure validation phase
+        t0_val = sync_and_time(device)
         val_loss = val_fn(val_loader, model, mse_loss_fn, device=device)
+        t1_val = sync_and_time(device)
+        val_time = t1_val - t0_val
+
+        total_epoch_time = train_time + val_time
+
+        # calculate samples processed by THIS GPU during training
+        # Note: If drop_last=False and dataset isn't evenly divisible,
+        # len(train_loader.dataset) / world_size is exact
+        local_samples = len(train_loader.dataset) / world_size
+        samples_per_sec_per_gpu = local_samples / train_time
+
+        # this section is for multi-gpu
+        '''
+        if dist.is_initialized():
+            time_tensor = torch.tensor([train_time, val_time], device=device)
+            dist.all_reduce(time_tensor, op=dist.ReduceOp.MAX)
+            max_train_time, max_val_time = time_tensor[0].item(), time_tensor[1].item()
+            samples_per_sec_per_gpu = local_samples / max_train_time
+            train_time, val_time = max_train_time, max_val_time
+            total_epoch_time = train_time + val_time
+        '''
+
+        total_samples_per_sec = samples_per_sec_per_gpu * world_size
 
         train_losses.append(train_loss)
         val_losses.append(val_loss)
+        epoch_train_times.append(train_time)
+        epoch_samples_per_sec_gpu.append(samples_per_sec_per_gpu)
 
-        print(f"Train loss: {train_losses[-1]}")
-        print(f"Validation loss: {val_losses[-1]}")
+        if is_main_process:
+            print(f"Train loss: {train_loss:.6f} | Validation loss: {val_loss:.6f}")
+            print(f"Train Time: {train_time:.3f}s | Val Time: {val_time:.3f}s")
+            print(f"Throughput: {samples_per_sec_per_gpu:.2f} samples/s/GPU "
+                  f"({total_samples_per_sec:.2f} total samples/s)")
 
         # Append the losses for this epoch to the DataFrame
-        new_row = pd.DataFrame({'Epoch': [epoch+1],
-                                'Train Loss': [train_loss],
-                                'Validation Loss': [val_loss]})
+        new_row = pd.DataFrame([{
+            'Epoch': epoch,
+            'Num_GPUs': world_size,
+            'Global_Batch_Size': global_batch_size,
+            'Local_Batch_Size': local_batch_size,
+            'Train Loss': train_loss,
+            'Validation Loss': val_loss,
+            'Train_Time_s': round(train_time, 4),
+            'Val_Time_s': round(val_time, 4),
+            'Total_Epoch_Time_s': round(total_epoch_time, 4),
+            'Samples_Per_Sec_Per_GPU': round(samples_per_sec_per_gpu, 2),
+            'Total_Samples_Per_Sec': round(total_samples_per_sec, 2)
+        }])
         df = pd.concat([df, new_row], ignore_index=True)
-        df.to_csv(Loss_CSV_Path, index=False) #Change Accordingly
+        df.to_csv(Loss_CSV_Path, index=False)
 
 
         # save model if validation loss has decreased
         if val_loss < best_val_loss:
             print("Validation loss decreased ({:.6f} --> {:.6f}).  Saving model ...".format(best_val_loss, val_loss))
+            # more for multi-gpu
+            state_dict = model.module.state_dict() if hasattr(model, "module") else model.state_dict()
             torch.save(model.state_dict(), Model_Path)
             best_val_loss = val_loss
+
+    # End overall series timer
+    if dist.is_initialized():
+        dist.barrier()
+    series_end_time = sync_and_time(device)
+    total_series_time = series_end_time - series_start_time
+    total_train_series_time = sum(epoch_train_times)
+
+    if is_main_process:
+        summary_df = series_level_scale_eff(epoch_samples_per_sec_gpu,
+                                            total_train_series_time,
+                                            total_series_time, num_epochs,
+                                            global_batch_size)
+
+        summary_df.to_csv(Summary_CSV_Path, index=False)
 
     print(f"END OF {MODEL_NAME} Training")
 

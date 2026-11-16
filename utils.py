@@ -304,11 +304,12 @@ def dual_mod_paths(skitti_path, vscape_path):
 	return ret_mod_paths
 
 # return output model and loss paths
-def model_paths(output_path, model_name):
-	loss_path = f"{output_path}{model_name}_loss.csv"
+def model_paths(output_path, model_name, hpc_comment):
+	loss_path = f"{output_path}{model_name}_loss_{hpc_comment}.csv"
+	hpc_summary_path = f"{output_path}{model_name}_hpc_summary_{hpc_comment}.csv"
 	model_path = f"{output_path}{model_name}_model.pt"
 
-	return loss_path, model_path
+	return loss_path, hpc_summary_path, model_path
 
 # based on modality inputs the correct modality input paths
 def get_loaders(
