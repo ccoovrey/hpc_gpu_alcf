@@ -1,7 +1,7 @@
 #!/bin/bash -l
 #PBS -N multigpu_polaris
 #PBS -l select=1:ngpus=4
-#PBS -l walltime=00:10:00
+#PBS -l walltime=00:20:00
 #PBS -q debug
 #PBS -A PIGAN
 #PBS -l filesystems=eagle
@@ -25,4 +25,4 @@ echo "Running on node: $(hostname)"
 echo "Using Python: $(which python)"
 
 # Execute training script using torchrun for multi-gpu
-torchrun --nproc_per_node=${N_GPUS} multigpu_polaris.py --epochs 1 --batch_size 64 --train 1000 --valid 1000
+torchrun --nproc_per_node=${N_GPUS} multigpu_polaris.py --epochs 3 --batch_size 64 --train 1000 --valid 1000
