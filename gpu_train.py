@@ -60,28 +60,32 @@ def main():
     parser.add_argument(
         "--batch_size",
         type=int,
-        default=16,
-        help="Batch Size (default: 16)"
+        default=None,
+        help="Batch Size (default: None, but defined later)"
     )
     # training images
     parser.add_argument(
         "--train",
         type=int,
-        default=100,
-        help="Training image size (default: 100)"
+        default=7500,
+        help="Training image size (default: 7500)"
     )
     # validation images
     parser.add_argument(
         "--valid",
         type=int,
-        default=100,
-        help="Validation image size (default: 100)"
+        default=2500,
+        help="Validation image size (default: 2500)"
     )
     args = parser.parse_args()
     num_epochs = args.epochs
     batch_size = args.batch_size
     train_size = args.train
     valid_size = args.valid
+
+    # define default batch_size if not defined
+    if batch_size is None:
+        batch_size = 64
 
     ## setup hpc scaling thruput metrics
     # treat CLI batch_size as Global Batch Size for Strong Scaling
