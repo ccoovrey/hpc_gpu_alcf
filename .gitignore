@@ -6,3 +6,4 @@ pytorch_simple_test.*
 singlegpu_polaris.*
 multigpu_polaris.*
 singlegpu_aurora.*
+multigpu_aurora.*
