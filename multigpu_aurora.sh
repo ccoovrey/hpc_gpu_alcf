@@ -22,19 +22,12 @@ export MASTER_PORT=29500
 # suppress oneCCL non-error warnings
 export CCL_LOG_LEVEL=error
 
-# number of gpus per node on polaris
-# this config is for 2 gpus
-#N_GPUS=4
-
 # Print job setup details
 echo "Job ID: ${PBS_JOBID}"
 echo "Running on node: $(hostname)"
 echo "Using Python: $(which python)"
 
-# Total ranks = nodes * GPUs per node (e.g., 2 nodes * 12 tiles = 24)
-# going to make world_size = 4, ppn = 2
-#WORLD_SIZE=24
-#PPN=12
+# Total ranks = nodes * GPUs per node (e.g., 2 nodes * 2 tiles = 4)
 WORLD_SIZE=4
 PPN=2
 
