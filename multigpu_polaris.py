@@ -22,9 +22,12 @@ from utils import (
 from hpc_metrics import (
     get_dist_info,
     sync_and_time,
-    series_level_scale_eff
+    series_level_scale_eff,
+    get_gpu_roofline_specs,
+    profile_step_flops_and_bytes,
+    compute_epoch_roofline_metrics,
+    series_level_roofline_summary
 )
-import torch.distributed as dist
 
 set_seed(42)
 
@@ -97,12 +100,14 @@ def main():
     ## setup hpc scaling thruput metrics
     # treat CLI batch_size as Global Batch Size for Strong Scaling
     global_batch_size = batch_size
-    # Optional: pass T_1 (seconds) when running N > 1 GPUs
+
+    # optional: pass T_1 (seconds) when running N > 1 GPUs
     baseline_t1 = getattr(args, "baseline_t1", None)
 
     rank, world_size, local_rank = get_dist_info()
     is_main_process = (rank == 0)
-    # Maintain fixed global batch size across N GPUs
+
+    # maintain fixed global batch size across N GPUs
     assert global_batch_size % world_size == 0, "Global batch size must be divisible by world_size"
     local_batch_size = global_batch_size // world_size
 
@@ -122,19 +127,29 @@ def main():
     else:
         device = torch.device("cpu")
 
+    # retrieve hardware roofline ceilings
+    hw_specs = get_gpu_roofline_specs(device, world_size)
+
     if is_main_process:
         print(f"Using device: {device} | World Size (N GPUs): {world_size}")
         print(f"Global Batch Size: {global_batch_size} | Local Batch Size per GPU: {local_batch_size}")
+        print(f"Hardware: {hw_specs['gpu_name']} | Peak TC: {hw_specs['peak_tflops_tc']} TFLOP/s | "
+              f"HBM BW: {hw_specs['peak_mem_bw_gbs']} GB/s | Inter-GPU BW: {hw_specs['inter_gpu_bw_gbs']} GB/s | "
+              f"Ridge Point: {hw_specs['ridge_point_tc']:.2f} FLOPs/Byte")
     if torch.cuda.is_available():
         print(f"Device Name: {torch.cuda.get_device_name(device)}")
 
 
     MOD_PATHS = mod_paths(SKITTI_INPUT)
+
+    scale_tag = "single" if world_size == 1 else f"multi_{world_size}gpus"
+
     # hpc comment defining: type of gpu, num epochs, date time
     hpc_comment = f"multi_epochs_{num_epochs}_{now.strftime("%Y-%m-%d_%H:%M")}"
-    Loss_CSV_Path, Summary_CSV_Path, Model_Path = model_paths(SKITTI_OUT,
-                                                              MODEL_NAME,
-                                                              hpc_comment)
+    loss_csv_path, hpc_scale_path, \
+    hpc_hardware_path, model_path = model_paths(SKITTI_OUT,
+                                                MODEL_NAME,
+                                                hpc_comment)
 
     # Use DistributedSampler in get_loaders so each GPU gets a
     # unique subset of data per epoch
@@ -145,6 +160,7 @@ def main():
 
     # load data - both training, validation coming from one dataset
     # no need to have test dataset
+    # cc - do we need to return train_sampler?
     train_loader, val_loader, _, train_sampler = get_loaders(
         TVS_SET,
         MODALITY,       # 'D', 'DI', 'DL', 'DM', 'DLI', 'DLIM'
@@ -159,7 +175,9 @@ def main():
                     out_channels=OUT_CHANNELS).to(device)
 
     # wrap model with distributed data parallel
-    model = DDP(model, device_ids=[local_rank])
+    #model = DDP(model, device_ids=[local_rank])
+    if world_size > 1 and dist.is_initialized():
+        model = DDP(model, device_ids=[local_rank], output_device=local_rank)
 
     loss_fn = MaskedL2Loss()
     mse_loss_fn = nn.MSELoss()
@@ -170,18 +188,47 @@ def main():
 
     scaler = torch.amp.GradScaler(device.type)
 
+    # for hardware utilization
+    # sample batch before timing starts to measure exact Arithmetic Intensity (FLOPs/Byte)
+    sample_batch = next(iter(train_loader))
+    profile_stats = profile_step_flops_and_bytes(
+        model=model,
+        sample_batch=sample_batch,
+        loss_fn=loss_fn,
+        device=device,
+        use_amp=(device.type == "cuda")
+    )
+
+    if is_main_process:
+        print(f"Model Profile -> {profile_stats['flops_per_sample']/1e9:.2f} GFLOPs/sample | "
+              f"{profile_stats['mem_bytes_per_sample']/1e6:.2f} MB/sample | "
+              f"Arithmetic Intensity (I): {profile_stats['arithmetic_intensity']:.2f} FLOPs/Byte")
+
     # training loss metrics
     train_losses, val_losses = [], []
     # scaling thruput metrics
     epoch_train_times = []
     epoch_samples_per_sec_gpu = []
+    # hardware utilization
+    epoch_roofline_records = []
 
     # create a DataFrame to hold data
     df = pd.DataFrame(columns=[
         'Epoch', 'Num_GPUs', 'Global_Batch_Size', 'Local_Batch_Size',
-        'Train Loss', 'Validation Loss', 'Train_Time_s', 'Val_Time_s',
-        'Total_Epoch_Time_s', 'Samples_Per_Sec_Per_GPU',
-        'Total_Samples_Per_Sec'
+        'Train Loss', 'Validation Loss',
+        # scaling thruput (Goyal et al., 2017)
+        'Train_Time_s', 'Val_Time_s',
+        'Total_Epoch_Time_s', 'Samples_Per_Sec_Per_GPU', 'Total_Samples_Per_Sec',
+        # hardware utilization (Williams et al., 2009)
+        'Arithmetic_Intensity_FLOPs_Byte', 'Ridge_Point_FLOPs_Byte',
+        'Attained_TFLOPS_Per_GPU', 'Attained_Cluster_TFLOPS',
+        'Mem_Ceiling_TFLOPS', 'Compute_Ceiling_TFLOPS',
+        'Single_GPU_Roofline_TFLOPS', 'InterGPU_Comm_Ceiling_TFLOPS',
+        'Multi_GPU_Roofline_TFLOPS', 'Attained_Mem_BW_GBs',
+        'Peak_Mem_BW_GBs', 'InterGPU_BW_GBs',
+        'Est_Comm_Time_s', 'Comm_Overhead_Pct',
+        'Roofline_Efficiency_Pct', 'Peak_Compute_Util_Pct',
+        'Peak_MemBW_Util_Pct', 'Bottleneck_Regime'
     ])
 
     best_val_loss = float('inf')  # start with a high loss
@@ -193,8 +240,10 @@ def main():
         dist.barrier()
     series_start_time = sync_and_time(device)
 
+    local_samples = len(train_loader.dataset) / world_size
+    num_train_steps = len(train_loader)
+
     for epoch in range(1, num_epochs + 1):
-        # this is for multi-gpu, take out later
         if hasattr(train_loader, "sampler") and hasattr(train_loader.sampler, "set_epoch"):
             # Set epoch for sampler so shuffling works properly across epochs
             train_loader.sampler.set_epoch(epoch)
@@ -217,11 +266,26 @@ def main():
 
         total_epoch_time = train_time + val_time
 
+        # old cc
         # calculate samples processed by THIS GPU during training
         # note: If drop_last=False and dataset isn't evenly divisible,
         # its len(train_loader.dataset) / world_size is exact
-        local_samples = len(train_loader.dataset) / world_size
+        #local_samples = len(train_loader.dataset) / world_size
+        #samples_per_sec_per_gpu = local_samples / train_time
+
+        # thruput metrics
         samples_per_sec_per_gpu = local_samples / train_time
+        total_samples_per_sec = samples_per_sec_per_gpu * world_size
+
+        # roofline hardware utilization
+        roofline_metrics = compute_epoch_roofline_metrics(
+            local_samples=local_samples,
+            train_time_s=train_time,
+            num_steps=num_train_steps,
+            world_size=world_size,
+            profile_stats=profile_stats,
+            hw_specs=hw_specs
+        )
 
         if dist.is_initialized():
             time_tensor = torch.tensor([train_time, val_time], device=device)
@@ -231,7 +295,7 @@ def main():
             train_time, val_time = max_train_time, max_val_time
             total_epoch_time = train_time + val_time
 
-        total_samples_per_sec = samples_per_sec_per_gpu * world_size
+        #total_samples_per_sec = samples_per_sec_per_gpu * world_size
 
         train_losses.append(train_loss)
         val_losses.append(val_loss)
@@ -243,9 +307,18 @@ def main():
             print(f"Train Time: {train_time:.3f}s | Val Time: {val_time:.3f}s")
             print(f"Throughput: {samples_per_sec_per_gpu:.2f} samples/s/GPU "
                   f"({total_samples_per_sec:.2f} total samples/s)")
+            print(f"Roofline [{roofline_metrics['Bottleneck_Regime']}]: "
+                  f"Attained = {roofline_metrics['Attained_TFLOPS_Per_GPU']:.2f} TFLOP/s/GPU "
+                  f"(Cluster: {roofline_metrics['Attained_Cluster_TFLOPS']:.2f} TFLOP/s) | "
+                  f"Ceiling = {roofline_metrics['Multi_GPU_Roofline_TFLOPS']:.2f} TFLOP/s "
+                  f"(Single-GPU Roof: {roofline_metrics['Single_GPU_Roofline_TFLOPS']:.2f}, "
+                  f"Inter-GPU Comm Roof: {roofline_metrics['InterGPU_Comm_Ceiling_TFLOPS']:.2f}) | "
+                  f"Roofline Eff: {roofline_metrics['Roofline_Efficiency_Pct']:.1f}% | "
+                  f"HBM BW: {roofline_metrics['Attained_Mem_BW_GBs']:.1f}/{roofline_metrics['Peak_Mem_BW_GBs']:.0f} GB/s")
 
-        # Append the losses for this epoch to the DataFrame
-        new_row = pd.DataFrame([{
+        # append the losses for this epoch to the DataFrame
+        #new_row = pd.DataFrame([{
+        row_dict = {
             'Epoch': epoch,
             'Num_GPUs': world_size,
             'Global_Batch_Size': global_batch_size,
@@ -257,15 +330,20 @@ def main():
             'Total_Epoch_Time_s': round(total_epoch_time, 4),
             'Samples_Per_Sec_Per_GPU': round(samples_per_sec_per_gpu, 2),
             'Total_Samples_Per_Sec': round(total_samples_per_sec, 2)
-        }])
+        #}])
+        }
+        row_dict.update(roofline_metrics)
+        new_row = pd.DataFrame([row_dict])
         df = pd.concat([df, new_row], ignore_index=True)
-        df.to_csv(Loss_CSV_Path, index=False)
+        #df.to_csv(Loss_CSV_Path, index=False)
+        if is_main_process:
+            df.to_csv(loss_csv_path, index=False)
 
         # save model if validation loss has decreased
         if val_loss < best_val_loss:
             print("Validation loss decreased ({:.6f} --> {:.6f}).  Saving model ...".format(best_val_loss, val_loss))
             state_dict = model.module.state_dict() if hasattr(model, "module") else model.state_dict()
-            torch.save(model.state_dict(), Model_Path)
+            torch.save(model.state_dict(), model_path)
             best_val_loss = val_loss
 
     # End overall series timer
@@ -276,12 +354,27 @@ def main():
     total_train_series_time = sum(epoch_train_times)
 
     if is_main_process:
+        # hpc_scale: scaling thruput csv summary
         summary_df = series_level_scale_eff(epoch_samples_per_sec_gpu,
                                             total_train_series_time,
                                             total_series_time, num_epochs,
                                             global_batch_size)
 
-        summary_df.to_csv(Summary_CSV_Path, index=False)
+        summary_df.to_csv(hpc_scale_path, index=False)
+
+        # hpc_hardware: roofline hardware utilization csv summary
+        roofline_summary_df = series_level_roofline_summary(
+            epoch_roofline_records=epoch_roofline_records,
+            total_train_series_time=total_train_series_time,
+            total_series_time=total_series_time,
+            num_epochs=num_epochs,
+            world_size=world_size,
+            global_batch_size=global_batch_size,
+            local_samples_per_epoch=local_samples,
+            profile_stats=profile_stats,
+            hw_specs=hw_specs
+        )
+        roofline_summary_df.to_csv(hpc_hardware_path, index=False)
 
     print(f"END OF {MODEL_NAME} Training")
 
