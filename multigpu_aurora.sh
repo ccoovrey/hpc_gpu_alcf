@@ -18,6 +18,8 @@ source .xpu_venv/bin/activate
 # Extract the master node hostname from PBS_NODEFILE
 export MASTER_ADDR=$(head -n 1 $PBS_NODEFILE)
 export MASTER_PORT=29500
+# map xpu's to seperate gpu's
+export ZE_FLAT_DEVICE_HIERARCHY=COMPOSITE
 
 # suppress oneCCL non-error warnings
 export CCL_LOG_LEVEL=error
@@ -32,4 +34,6 @@ WORLD_SIZE=4
 PPN=2
 
 # execute training using mpiexec for Intel XPU / oneCCL integration
-mpiexec -n ${WORLD_SIZE} --ppn ${PPN} python multigpu_aurora.py --epochs 3 --batch_size 64 --train 1000 --valid 1000
+# using rank 8 to eliminate worker contention
+mpiexec -n ${WORLD_SIZE} --ppn ${PPN} --cpu-bind depth -d 8 python multigpu_aurora.py \
+--epochs 3 --batch_size 64 --train 1000 --valid 1000

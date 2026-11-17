@@ -160,10 +160,13 @@ def main():
     torch.xpu.set_device(local_rank)
     device = torch.device(f"xpu:{local_rank}")
     '''
-    if torch.cuda.is_available():
+    if torch.xpu.is_available():
+        num_xpus = torch.xpu.device_count()  # 12 tiles per Aurora node
+        local_rank = int(os.environ.get("PALS_LOCAL_RANKID", rank % num_xpus))
         device = torch.device(f"xpu:{local_rank}")
-        torch.xpu.set_device(local_rank)
+        torch.xpu.set_device(device)
     else:
+        local_rank = int(os.environ.get("PALS_LOCAL_RANKID", 0))
         device = torch.device("cpu")
 
     # old cc
@@ -207,8 +210,11 @@ def main():
     model = UNET_V2(in_channels=IN_CHANNELS,
                     out_channels=OUT_CHANNELS).to(device)
 
-    # wrap model with distributed data parallel
-    model = DDP(model, device_ids=[local_rank])
+    # wrap model with distributed data parallel, if not cpu
+    if device.type == "xpu":
+        model = DDP(model, device_ids=[local_rank])
+    else:
+        model = DDP(model)
 
     loss_fn = MaskedL2Loss()
     mse_loss_fn = nn.MSELoss()
@@ -219,6 +225,12 @@ def main():
 
     #scaler = torch.amp.GradScaler(device)
     scaler = torch.amp.GradScaler(device.type)
+
+    # for timing / synchronization
+    if device.type == "xpu":
+        torch.xpu.synchronize(device)
+    elif device.type == "cuda":
+        torch.cuda.synchronize(device)
 
     # old cc
     '''
