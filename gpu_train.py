@@ -90,14 +90,10 @@ def main():
     ## setup hpc scaling thruput metrics
     # treat CLI batch_size as Global Batch Size for Strong Scaling
     global_batch_size = batch_size
-    # Optional: pass T_1 (seconds) when running N > 1 GPUs
-    # move to multi-gpu workflows!
-    #baseline_t1 = getattr(args, "baseline_t1", None)
 
     rank, world_size, local_rank = get_dist_info()
     is_main_process = (rank == 0)
     # Maintain fixed global batch size across N GPUs
-    # more for multi-gpu
     assert global_batch_size % world_size == 0, "Global batch size must be divisible by world_size"
     local_batch_size = global_batch_size // world_size
 
@@ -172,18 +168,11 @@ def main():
         print(f"Executing {MODEL_NAME} for {num_epochs} Training...")
 
     # start series timer
-    # more for multi-gpu
     if dist.is_initialized():
         dist.barrier()
     series_start_time = sync_and_time(device)
 
     for epoch in range(1, num_epochs + 1):
-        # this is for multi-gpu, take out later
-        '''
-        if hasattr(train_loader, "sampler") and hasattr(train_loader.sampler, "set_epoch"):
-            train_loader.sampler.set_epoch(epoch)
-        '''
-
         if is_main_process:
             print(f"Epoch {epoch} of {num_epochs}")
 
@@ -207,17 +196,6 @@ def main():
         # len(train_loader.dataset) / world_size is exact
         local_samples = len(train_loader.dataset) / world_size
         samples_per_sec_per_gpu = local_samples / train_time
-
-        # this section is for multi-gpu
-        '''
-        if dist.is_initialized():
-            time_tensor = torch.tensor([train_time, val_time], device=device)
-            dist.all_reduce(time_tensor, op=dist.ReduceOp.MAX)
-            max_train_time, max_val_time = time_tensor[0].item(), time_tensor[1].item()
-            samples_per_sec_per_gpu = local_samples / max_train_time
-            train_time, val_time = max_train_time, max_val_time
-            total_epoch_time = train_time + val_time
-        '''
 
         total_samples_per_sec = samples_per_sec_per_gpu * world_size
 

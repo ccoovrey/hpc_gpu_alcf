@@ -56,7 +56,7 @@ local_rank = int(os.environ.get("PALS_LOCAL_SIZE",
                                 os.environ.get("PALS_LOCAL_RANKID", rank % 4))) # safety fallback
 local_rank = int(os.environ.get("PALS_LOCAL_RANKID", rank % 4))
 
-# Dynamically compute world_size since PALS doesn't export a global size var by default
+# dynamically compute world_size since PALS doesn't export a global size var by default
 if "PBS_NP" in os.environ:
     world_size = int(os.environ["PBS_NP"])
 elif "PBS_NODEFILE" in os.environ and "PALS_LOCAL_SIZE" in os.environ:
@@ -64,16 +64,16 @@ elif "PBS_NODEFILE" in os.environ and "PALS_LOCAL_SIZE" in os.environ:
         num_nodes = len({line.strip().split(".")[0] for line in f if line.strip()})
     world_size = num_nodes * int(os.environ["PALS_LOCAL_SIZE"])
 else:
-    # Fallback to an explicit environment variable if set in PBS script
+    # fallback to an explicit environment variable if set in PBS script
     world_size = int(os.environ.get("WORLD_SIZE", 1))
 
 global_rank = rank
 
-# Export standard PyTorch environment variables required for env:// init
+# export standard PyTorch environment variables required for env:// init
 os.environ["RANK"] = str(rank)
 os.environ["WORLD_SIZE"] = str(world_size)
 
-# Set MASTER_ADDR and MASTER_PORT from PBS_NODEFILE if not already defined
+# set MASTER_ADDR and MASTER_PORT from PBS_NODEFILE if not already defined
 if "MASTER_ADDR" not in os.environ:
     if "PBS_NODEFILE" in os.environ:
         with open(os.environ["PBS_NODEFILE"], "r") as f:
@@ -84,7 +84,7 @@ if "MASTER_ADDR" not in os.environ:
 if "MASTER_PORT" not in os.environ:
     os.environ["MASTER_PORT"] = "29500"
 
-# Initialize process group with Intel xccl backend
+# initialize process group with Intel xccl backend
 dist.init_process_group(
     backend="xccl",
     init_method="env://",
@@ -136,12 +136,12 @@ def main():
     ## setup hpc scaling thruput metrics
     # treat CLI batch_size as Global Batch Size for Strong Scaling
     global_batch_size = batch_size
-    # Optional: pass T_1 (seconds) when running N > 1 GPUs
+    # optional: pass T_1 (seconds) when running N > 1 GPUs
     baseline_t1 = getattr(args, "baseline_t1", None)
 
     rank, world_size, local_rank = get_dist_info()
     is_main_process = (rank == 0)
-    # Maintain fixed global batch size across N GPUs
+    # maintain fixed global batch size across N GPUs
     assert global_batch_size % world_size == 0, "Global batch size must be divisible by world_size"
     local_batch_size = global_batch_size // world_size
 
@@ -155,11 +155,6 @@ def main():
     OUT_CHANNELS = 1
 
     # detect gpu
-    # old cc
-    '''
-    torch.xpu.set_device(local_rank)
-    device = torch.device(f"xpu:{local_rank}")
-    '''
     if torch.xpu.is_available():
         num_xpus = torch.xpu.device_count()  # 12 tiles per Aurora node
         local_rank = int(os.environ.get("PALS_LOCAL_RANKID", rank % num_xpus))
@@ -169,12 +164,6 @@ def main():
         local_rank = int(os.environ.get("PALS_LOCAL_RANKID", 0))
         device = torch.device("cpu")
 
-    # old cc
-    '''
-    if global_rank == 0:
-        print(f"Using DDP across {world_size} GPUs.")
-        print(f"Device Name: {torch.xpu.get_device_name(local_rank)}")
-    '''
     if is_main_process:
         print(f"Using device: {device} | World Size (N GPUs): {world_size}")
         print(f"Global Batch Size: {global_batch_size} | Local Batch Size per GPU: {local_batch_size}")
@@ -188,7 +177,7 @@ def main():
                                                               MODEL_NAME,
                                                               hpc_comment)
 
-    # Use DistributedSampler in get_loaders so each GPU gets a
+    # use DistributedSampler in get_loaders so each GPU gets a
     # unique subset of data per epoch
     sampler_artifacts = {
         'world_size': world_size,
@@ -223,7 +212,6 @@ def main():
     optimizer = optim.Adam(model.parameters(), lr=5e-4,
                            weight_decay=1e-5)
 
-    #scaler = torch.amp.GradScaler(device)
     scaler = torch.amp.GradScaler(device.type)
 
     # for timing / synchronization
@@ -232,24 +220,13 @@ def main():
     elif device.type == "cuda":
         torch.cuda.synchronize(device)
 
-    # old cc
-    '''
-    train_losses = []
-    val_losses = []
-    '''
     # training loss metrics
     train_losses, val_losses = [], []
     # scaling thruput metrics
     epoch_train_times = []
     epoch_samples_per_sec_gpu = []
 
-    # Create a DataFrame to hold data
-    # old cc
-    '''
-    df = pd.DataFrame(columns=['Epoch', 'Train Loss', 'Validation Loss'])
-    best_val_loss = float('inf')  # start with a high loss
-    print(f"Executing {MODEL_NAME} for {num_epochs} Training...")
-    '''
+    # create a DataFrame to hold data
     df = pd.DataFrame(columns=[
         'Epoch', 'Num_GPUs', 'Global_Batch_Size', 'Local_Batch_Size',
         'Train Loss', 'Validation Loss', 'Train_Time_s', 'Val_Time_s',
@@ -267,28 +244,13 @@ def main():
     series_start_time = sync_and_time(device)
 
     for epoch in range(1, num_epochs + 1):
-        # old cc
-        #print(f"Epoch {epoch} of {num_epochs}")
-
-        # Set epoch for sampler so shuffling works properly across epochs
-        #train_sampler.set_epoch(epoch)
-        # this is for multi-gpu, take out later
         if hasattr(train_loader, "sampler") and hasattr(train_loader.sampler, "set_epoch"):
-            # Set epoch for sampler so shuffling works properly across epochs
+            # set epoch for sampler so shuffling works properly across epochs
             train_loader.sampler.set_epoch(epoch)
 
         if is_main_process:
             print(f"Epoch {epoch} of {num_epochs}")
 
-        # old cc
-        '''
-        train_loss = train_fn(train_loader, model, optimizer, loss_fn, scaler,
-                              device=device, svd_filter=True)
-        val_loss = val_fn(val_loader, model, mse_loss_fn, device=device)
-
-        train_losses.append(train_loss)
-        val_losses.append(val_loss)
-        '''
         # measure training phase
         t0_train = sync_and_time(device)
         train_loss = train_fn(train_loader, model, optimizer, loss_fn, scaler,
@@ -305,8 +267,8 @@ def main():
         total_epoch_time = train_time + val_time
 
         # calculate samples processed by THIS GPU during training
-        # Note: If drop_last=False and dataset isn't evenly divisible,
-        # len(train_loader.dataset) / world_size is exact
+        # note: If drop_last=False and dataset isn't evenly divisible,
+        # its len(train_loader.dataset) / world_size is exact
         local_samples = len(train_loader.dataset) / world_size
         samples_per_sec_per_gpu = local_samples / train_time
 
@@ -320,9 +282,6 @@ def main():
 
         total_samples_per_sec = samples_per_sec_per_gpu * world_size
 
-        # old cc
-        #print(f"Train loss: {train_losses[-1]}")
-        #print(f"Validation loss: {val_losses[-1]}")
         train_losses.append(train_loss)
         val_losses.append(val_loss)
         epoch_train_times.append(train_time)
@@ -334,15 +293,7 @@ def main():
             print(f"Throughput: {samples_per_sec_per_gpu:.2f} samples/s/GPU "
                   f"({total_samples_per_sec:.2f} total samples/s)")
 
-        # Append the losses for this epoch to the DataFrame
-        # old cc
-        '''
-        new_row = pd.DataFrame({'Epoch': [epoch+1],
-                                'Train Loss': [train_loss],
-                                'Validation Loss': [val_loss]})
-        df = pd.concat([df, new_row], ignore_index=True)
-        df.to_csv(Loss_CSV_Path, index=False) #Change Accordingly
-        '''
+        # append the losses and metrics for this epoch to the DataFrame
         new_row = pd.DataFrame([{
             'Epoch': epoch,
             'Num_GPUs': world_size,
@@ -359,9 +310,6 @@ def main():
         df = pd.concat([df, new_row], ignore_index=True)
         df.to_csv(Loss_CSV_Path, index=False)
 
-        # old cc
-        # Optional: Aggregate loss across all ranks for accurate logging
-        #epoch_loss = running_loss / len(dataloader.dataset)
         # save model if validation loss has decreased
         if val_loss < best_val_loss:
             print("Validation loss decreased ({:.6f} --> {:.6f}).  Saving model ...".format(best_val_loss, val_loss))
@@ -369,19 +317,7 @@ def main():
             torch.save(model.state_dict(), Model_Path)
             best_val_loss = val_loss
 
-        # Print only from rank 0 to keep stdout clean
-        # old cc
-        '''
-        if global_rank == 0:
-            print(f"Epoch {epoch:02d}/{num_epochs} - Loss: {val_loss:.4f}")
-        '''
-
-    # old cc
-    '''
-    if global_rank == 0:
-        print("\nTraining completed successfully!")
-    '''
-    # End overall series timer
+    # end overall series timer
     if dist.is_initialized():
         dist.barrier()
     series_end_time = sync_and_time(device)
@@ -398,7 +334,7 @@ def main():
 
     print(f"END OF {MODEL_NAME} Training")
 
-    # Clean up distributed process group
+    # clean up distributed process group
     dist.destroy_process_group()
 
 if __name__ == '__main__':
