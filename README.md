@@ -28,7 +28,10 @@ To setup for aurora for multi-gpu:
 module load frameworks
 
 python3 -m venv --system-site-packages .xpu_venv
-
+```
+To activate for aurora multi-gpu:
+```bash
+module load frameworks
 source .xpu_venv/bin/activate
 deactivate
 ```

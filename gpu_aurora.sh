@@ -1,7 +1,7 @@
 #!/bin/bash -l
 #PBS -N singlegpu_aurora
 #PBS -l select=1
-#PBS -l walltime=00:10:00
+#PBS -l walltime=00:20:00
 #PBS -q debug
 #PBS -A PIGAN
 #PBS -l filesystems=flare
@@ -22,4 +22,4 @@ echo "Running on node: $(hostname)"
 echo "Using Python: $(which python)"
 
 # Execute training script
-python gpu_train.py --epochs 1 --batch_size 64 --train 100 --valid 100
+python gpu_train.py --epochs 3 --batch_size 64 --train 1000 --valid 1000

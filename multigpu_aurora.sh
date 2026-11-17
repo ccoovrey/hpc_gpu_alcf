@@ -32,4 +32,4 @@ WORLD_SIZE=4
 PPN=2
 
 # execute training using mpiexec for Intel XPU / oneCCL integration
-mpiexec -n ${WORLD_SIZE} --ppn ${PPN} python multigpu_aurora.py --epochs 1 --batch_size 64 --train 1000 --valid 1000
+mpiexec -n ${WORLD_SIZE} --ppn ${PPN} python multigpu_aurora.py --epochs 3 --batch_size 64 --train 1000 --valid 1000
