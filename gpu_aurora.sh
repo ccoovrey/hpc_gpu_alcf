@@ -16,6 +16,10 @@ module load frameworks
 # activate uv virtual environment
 source .xpu_venv/bin/activate
 
+# Force Intel oneAPI to target Level Zero GPUs
+export ONEAPI_DEVICE_SELECTOR="level_zero:gpu"
+export ZE_FLAT_DEVICE_HIERARCHY=COMPOSITE
+
 # Print job setup details
 echo "Job ID: ${PBS_JOBID}"
 echo "Running on node: $(hostname)"

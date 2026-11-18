@@ -6,7 +6,6 @@ import pandas as pd
 import torch
 import torch.nn as nn
 import torch.optim as optim
-#import torch.distributed as dist
 from loss_functions import MaskedL2Loss
 from models.unet_v2_model import UNET_V2
 from train import train_fn, val_fn
@@ -19,7 +18,6 @@ from utils import (
     model_parameters
 )
 from hpc_metrics import (
-    get_dist_info,
     sync_and_time,
     series_level_scale_eff,
     get_gpu_roofline_specs,
@@ -29,8 +27,6 @@ from hpc_metrics import (
     get_model_parameter_size,
     compute_concurrency_and_overlap_metrics
 )
-# this is being used for multi-gpu
-#import torch.distributed as dist
 
 set_seed(42)
 
@@ -94,24 +90,10 @@ def main():
     if batch_size is None:
         batch_size = 64
 
-    # old cc
-    ## setup hpc scaling thruput metrics
-    # treat CLI batch_size as Global Batch Size for Strong Scaling
-    '''
-    global_batch_size = batch_size
-
-    rank, world_size, local_rank = get_dist_info()
-    is_main_process = (rank == 0)
-
-    # maintain fixed global batch size across N GPUs
-    assert global_batch_size % world_size == 0, "Global batch size must be divisible by world_size"
-    local_batch_size = global_batch_size // world_size
-    '''
     # single XPU setup for Aurora
     rank = 0
     world_size = 1
     local_rank = 0
-    #is_main_process = True
     global_batch_size = batch_size
     local_batch_size = batch_size
 
@@ -148,14 +130,20 @@ def main():
 
 
     MOD_PATHS = mod_paths(SKITTI_INPUT)
-    # only for multi-gpu
-    #scale_tag = "single" if world_size == 1 else f"multi_{world_size}gpus"
     # hpc comment defining: type of gpu, num epochs, date time
     hpc_comment = f"single_epochs_{num_epochs}_{now.strftime("%Y-%m-%d_%H:%M")}"
+    '''
     loss_csv_path, hpc_scale_path, \
     hpc_hardware_path, model_path = model_paths(SKITTI_OUT,
                                                 MODEL_NAME,
                                                 hpc_comment)
+    '''
+    common_metric_path, model_path = model_paths(SKITTI_OUT,
+                                                 MODEL_NAME,
+                                                 hpc_comment)
+    epoch_metric_path = f"{common_metric_path}_epoch_metrics.csv"
+    hpc_scale_path = f"{common_metric_path}_hpc_scale_metrics.csv"
+    hpc_hardware_path = f"{common_metric_path}_hpc_hardware_metrics.csv"
 
     # load data - both training, validation coming from one dataset
     train_loader, val_loader, _, _ = get_loaders(
@@ -341,13 +329,26 @@ def main():
             'Val_Time_s': round(val_time, 4),
             'Total_Epoch_Time_s': round(total_epoch_time, 4),
             'Samples_Per_Sec_Per_GPU': round(samples_per_sec_per_gpu, 2),
-            'Total_Samples_Per_Sec': round(total_samples_per_sec, 2)
+            'Total_Samples_Per_Sec': round(total_samples_per_sec, 2),
+            'Arithmetic_Intensity_FLOPs_Byte': roofline_metrics['Ridge_Point_FLOPs_Byte'],
+            'Attained_TFLOPS_Per_GPU': roofline_metrics['Attained_Cluster_TFLOPS'],
+            'Mem_Ceiling_TFLOPS': roofline_metrics['Compute_Ceiling_TFLOPS'],
+            'Single_GPU_Roofline_TFLOPS': roofline_metrics['InterGPU_Comm_Ceiling_TFLOPS'],
+            'Multi_GPU_Roofline_TFLOPS': roofline_metrics['Attained_Mem_BW_GBs'],
+            'Peak_Mem_BW_GBs': roofline_metrics['InterGPU_BW_GBs'],
+            'Est_Comm_Time_s': roofline_metrics['Comm_Overhead_Pct'],
+            'Roofline_Efficiency_Pct': roofline_metrics['Roofline_Efficiency_Pct'],
+            'Peak_MemBW_Util_Pct': roofline_metrics['Bottleneck_Regime'],
+            'Model_Parameter_Size_MB': concurrency_metrics['Comm_Volume_Per_Step_MB'],
+            'Est_LogP_Comm_Time_s': concurrency_metrics['Attained_Comm_Time_s'],
+            'Computation_Comm_Overlap_Pct': concurrency_metrics['Comm_to_Comp_Ratio'],
+            'Effective_InterGPU_BW_GBs': concurrency_metrics['Network_Bottleneck_Regime']
         }
         row_dict.update(roofline_metrics)
         new_row = pd.DataFrame([row_dict])
         df = pd.concat([df, new_row], ignore_index=True)
         #if is_main_process:
-        df.to_csv(loss_csv_path, index=False)
+        df.to_csv(epoch_metric_path, index=False)
 
 
 
