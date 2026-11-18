@@ -359,6 +359,7 @@ def main():
             print(f"Train loss: {train_loss:.6f} | Validation loss: {val_loss:.6f}")
             print(f"Train Time: {train_time:.3f}s | Val Time: {val_time:.3f}s")
             print(f"Throughput: {samples_per_sec_per_gpu:.2f} samples/s/GPU "
+                  f"({total_samples_per_sec:.2f} total samples/s)")
             print(f"Roofline [{roofline_metrics['Bottleneck_Regime']}]: "
                   f"Attained = {roofline_metrics['Attained_TFLOPS_Per_GPU']:.2f} TFLOP/s/GPU "
                   f"(Cluster: {roofline_metrics['Attained_Cluster_TFLOPS']:.2f} TFLOP/s) | "
@@ -367,7 +368,6 @@ def main():
                   f"Inter-GPU Comm Roof: {roofline_metrics['InterGPU_Comm_Ceiling_TFLOPS']:.2f}) | "
                   f"Roofline Eff: {roofline_metrics['Roofline_Efficiency_Pct']:.1f}% | "
                   f"HBM BW: {roofline_metrics['Attained_Mem_BW_GBs']:.1f}/{roofline_metrics['Peak_Mem_BW_GBs']:.0f} GB/s")
-                  f"({total_samples_per_sec:.2f} total samples/s)")
 
         # append the losses and metrics for this epoch to the DataFrame
         #new_row = pd.DataFrame([{
@@ -429,7 +429,7 @@ def main():
         )
         roofline_summary_df.to_csv(hpc_hardware_path, index=False)
 
-    print(f"END OF {MODEL_NAME} Training")
+        print(f"END OF {MODEL_NAME} Training")
 
     # clean up distributed process group
     dist.destroy_process_group()

@@ -377,7 +377,7 @@ def main():
         )
         roofline_summary_df.to_csv(hpc_hardware_path, index=False)
 
-    print(f"END OF {MODEL_NAME} Training")
+        print(f"END OF {MODEL_NAME} Training")
 
     # clean up distributed process group
     dist.destroy_process_group()

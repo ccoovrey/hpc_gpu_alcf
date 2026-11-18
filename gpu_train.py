@@ -6,8 +6,6 @@ import pandas as pd
 import torch
 import torch.nn as nn
 import torch.optim as optim
-#from torch.utils.flop_counter import FlopCounterMode
-#from torch.nn.parallel import DistributedDataParallel as DDP
 import torch.distributed as dist
 from loss_functions import MaskedL2Loss
 from models.unet_v2_model import UNET_V2
@@ -344,7 +342,7 @@ def main():
         )
         roofline_summary_df.to_csv(hpc_hardware_path, index=False)
 
-    print(f"END OF {MODEL_NAME} Training")
+        print(f"END OF {MODEL_NAME} Training")
 
 if __name__ == '__main__':
     main()
