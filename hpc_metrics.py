@@ -1,6 +1,7 @@
 # hpc_metrics.py
 import os
 import time
+import numpy as np
 import torch
 import torch.nn as nn
 from torch.utils.flop_counter import FlopCounterMode
@@ -378,3 +379,90 @@ def series_level_roofline_summary(
         "Mean_Comm_Overhead_Pct": round(df_ep["Comm_Overhead_Pct"].mean(), 2),
         "Dominant_Bottleneck": df_ep["Bottleneck_Regime"].mode()[0],
     }])
+
+# get model parameters for concurrency and network metrics (Ben-Nun & Hoefler, 2019)
+def get_model_parameter_size(model):
+    """Calculates total model parameters and gradient size in bytes."""
+    total_params = sum(p.numel() for p in model.parameters())
+    # assuming FP32 or AMP (FP16/BF16 mixed precision gradients)
+    # for standard Adam with master weights in FP32 + gradients,
+    # size depends on precision.
+    param_size_bytes = total_params * 4  # FP32 bytes per parameter
+    return total_params, param_size_bytes
+
+# compute logp time for concurrency and network metrics (Ben-Nun & Hoefler, 2019)
+def compute_logp_allreduce_time(model_bytes, world_size, inter_gpu_bw_gbs, latency_us=5.0):
+    """
+    Estimates theoretical Allreduce communication time using the LogP/LogGP model
+    from Ben-Nun & Hoefler (2019), accounting for ring/tree-based Allreduce scaling:
+    T_comm >= L * log2(P) + 2 * m * ((P - 1) / P) * (1 / BW)
+    """
+    if world_size <= 1:
+        return 0.0
+
+    latency_s = latency_us * 1e-6
+    # ring/tree Allreduce message transfer cost for size m bytes across P GPUs
+    bw_bytes_per_sec = inter_gpu_bw_gbs * 1e9
+    transfer_time = 2.0 * model_bytes * ((world_size - 1) / world_size) / bw_bytes_per_sec
+    logp_time = (np.log2(world_size) * latency_s) + transfer_time
+    return logp_time
+
+# compute concurrency for concurrency and network metrics (Ben-Nun & Hoefler, 2019)
+def compute_concurrency_and_overlap_metrics(
+    train_time_s,
+    comp_time_s,
+    comm_time_s,
+    model_bytes,
+    world_size,
+    inter_gpu_bw_gbs
+):
+    """
+    Computes computation-communication overlap and network bottleneck metrics
+    based on Ben-Nun & Hoefler (2019).
+    """
+    if world_size <= 1:
+        return {
+            'Model_Parameter_Size_MB': round(model_bytes / 1e6, 2),
+            'Comm_Volume_Per_Step_MB': 0.0,
+            'Est_LogP_Comm_Time_s': 0.0,
+            'Attained_Comm_Time_s': 0.0,
+            'Computation_Comm_Overlap_Pct': 100.0,
+            'Comm_to_Comp_Ratio': 0.0,
+            'Effective_InterGPU_BW_GBs': 0.0,
+            'Network_Bottleneck_Regime': 'Compute-Bound (Single-GPU)'
+        }
+
+    comm_vol_per_step_mb = (model_bytes * 2.0 * ((world_size - 1) / world_size)) / 1e6
+    est_logp_comm_time = compute_logp_allreduce_time(model_bytes, world_size, inter_gpu_bw_gbs)
+
+    # if measured comm_time is not separately profiled, estimate via overlap model:
+    # Total step time under overlap = max(comp_time, comm_time) + exposed_comm_time
+    # Here we derive overlap ratio omega:
+    if comm_time_s > 0:
+        overlapped_time = max(0.0, (comp_time_s + comm_time_s) - train_time_s)
+        overlap_pct = min(100.0, (overlapped_time / comm_time_s) * 100.0)
+    else:
+        overlap_pct = 100.0
+        comm_time_s = est_logp_comm_time
+
+    comm_to_comp_ratio = comm_time_s / max(comp_time_s, 1e-6)
+    effective_bw = (model_bytes * 2.0 * ((world_size - 1) / world_size)) / max(comm_time_s, 1e-6) / 1e9
+
+    # network regime classification from Ben-Nun & Hoefler taxonomy
+    if comm_to_comp_ratio > 1.0:
+        regime = "Network-Bound (Communication Dominant)"
+    elif effective_bw < (inter_gpu_bw_gbs * 0.3):
+        regime = "Latency-Bound / Serialization Bottleneck"
+    else:
+        regime = "Computation-Bound / Well-Overlapped"
+
+    return {
+        'Model_Parameter_Size_MB': round(model_bytes / 1e6, 2),
+        'Comm_Volume_Per_Step_MB': round(comm_vol_per_step_mb, 2),
+        'Est_LogP_Comm_Time_s': round(est_logp_comm_time, 4),
+        'Attained_Comm_Time_s': round(comm_time_s, 4),
+        'Computation_Comm_Overlap_Pct': round(overlap_pct, 2),
+        'Comm_to_Comp_Ratio': round(comm_to_comp_ratio, 4),
+        'Effective_InterGPU_BW_GBs': round(effective_bw, 2),
+        'Network_Bottleneck_Regime': regime
+    }
