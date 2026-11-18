@@ -1,7 +1,7 @@
 #!/bin/bash -l
 #PBS -N multigpu_aurora
 #PBS -l select=2
-#PBS -l walltime=00:10:00
+#PBS -l walltime=00:20:00
 #PBS -q debug
 #PBS -A PIGAN
 #PBS -l filesystems=home

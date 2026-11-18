@@ -142,8 +142,6 @@ def main():
 
     MOD_PATHS = mod_paths(SKITTI_INPUT)
 
-    scale_tag = "single" if world_size == 1 else f"multi_{world_size}gpus"
-
     # hpc comment defining: type of gpu, num epochs, date time
     hpc_comment = f"multi_epochs_{num_epochs}_{now.strftime("%Y-%m-%d_%H:%M")}"
     loss_csv_path, hpc_scale_path, \
@@ -175,7 +173,6 @@ def main():
                     out_channels=OUT_CHANNELS).to(device)
 
     # wrap model with distributed data parallel
-    #model = DDP(model, device_ids=[local_rank])
     if world_size > 1 and dist.is_initialized():
         model = DDP(model, device_ids=[local_rank], output_device=local_rank)
 
@@ -266,13 +263,6 @@ def main():
 
         total_epoch_time = train_time + val_time
 
-        # old cc
-        # calculate samples processed by THIS GPU during training
-        # note: If drop_last=False and dataset isn't evenly divisible,
-        # its len(train_loader.dataset) / world_size is exact
-        #local_samples = len(train_loader.dataset) / world_size
-        #samples_per_sec_per_gpu = local_samples / train_time
-
         # thruput metrics
         samples_per_sec_per_gpu = local_samples / train_time
         total_samples_per_sec = samples_per_sec_per_gpu * world_size
@@ -295,8 +285,6 @@ def main():
             train_time, val_time = max_train_time, max_val_time
             total_epoch_time = train_time + val_time
 
-        #total_samples_per_sec = samples_per_sec_per_gpu * world_size
-
         train_losses.append(train_loss)
         val_losses.append(val_loss)
         epoch_train_times.append(train_time)
@@ -318,7 +306,6 @@ def main():
                   f"HBM BW: {roofline_metrics['Attained_Mem_BW_GBs']:.1f}/{roofline_metrics['Peak_Mem_BW_GBs']:.0f} GB/s")
 
         # append the losses for this epoch to the DataFrame
-        #new_row = pd.DataFrame([{
         row_dict = {
             'Epoch': epoch,
             'Num_GPUs': world_size,
@@ -331,12 +318,10 @@ def main():
             'Total_Epoch_Time_s': round(total_epoch_time, 4),
             'Samples_Per_Sec_Per_GPU': round(samples_per_sec_per_gpu, 2),
             'Total_Samples_Per_Sec': round(total_samples_per_sec, 2)
-        #}])
         }
         row_dict.update(roofline_metrics)
         new_row = pd.DataFrame([row_dict])
         df = pd.concat([df, new_row], ignore_index=True)
-        #df.to_csv(Loss_CSV_Path, index=False)
         if is_main_process:
             df.to_csv(loss_csv_path, index=False)
 
