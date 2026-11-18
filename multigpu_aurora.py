@@ -353,6 +353,7 @@ def main():
         val_losses.append(val_loss)
         epoch_train_times.append(train_time)
         epoch_samples_per_sec_gpu.append(samples_per_sec_per_gpu)
+        epoch_roofline_records.append(roofline_metrics)
 
         if is_main_process:
             print(f"Train loss: {train_loss:.6f} | Validation loss: {val_loss:.6f}")
