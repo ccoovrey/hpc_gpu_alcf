@@ -346,19 +346,19 @@ def main():
             'Total_Epoch_Time_s': round(total_epoch_time, 4),
             'Samples_Per_Sec_Per_GPU': round(samples_per_sec_per_gpu, 2),
             'Total_Samples_Per_Sec': round(total_samples_per_sec, 2),
-            'Arithmetic_Intensity_FLOPs_Byte': round(roofline_metrics['Ridge_Point_FLOPs_Byte'], 2),
-            'Attained_TFLOPS_Per_GPU': round(roofline_metrics['Attained_Cluster_TFLOPS'], 2),
-            'Mem_Ceiling_TFLOPS': round(roofline_metrics['Compute_Ceiling_TFLOPS'], 2),
-            'Single_GPU_Roofline_TFLOPS': round(roofline_metrics['InterGPU_Comm_Ceiling_TFLOPS'], 2),
-            'Multi_GPU_Roofline_TFLOPS': round(roofline_metrics['Attained_Mem_BW_GBs'],2),
-            'Peak_Mem_BW_GBs': round(roofline_metrics['InterGPU_BW_GBs'], 2),
-            'Est_Comm_Time_s': round(roofline_metrics['Comm_Overhead_Pct'], 2),
-            'Roofline_Efficiency_Pct': round(roofline_metrics['Roofline_Efficiency_Pct'], 1),
-            'Peak_MemBW_Util_Pct': round(roofline_metrics['Bottleneck_Regime'], 2),
-            'Model_Parameter_Size_MB': round(concurrency_metrics['Comm_Volume_Per_Step_MB'], 2),
-            'Est_LogP_Comm_Time_s': round(concurrency_metrics['Attained_Comm_Time_s'], 2),
-            'Computation_Comm_Overlap_Pct': round(concurrency_metrics['Comm_to_Comp_Ratio'], 2),
-            'Effective_InterGPU_BW_GBs': round(concurrency_metrics['Network_Bottleneck_Regime'], 2)
+            'Arithmetic_Intensity_FLOPs_Byte': roofline_metrics['Ridge_Point_FLOPs_Byte'],
+            'Attained_TFLOPS_Per_GPU': roofline_metrics['Attained_Cluster_TFLOPS'],
+            'Mem_Ceiling_TFLOPS': roofline_metrics['Compute_Ceiling_TFLOPS'],
+            'Single_GPU_Roofline_TFLOPS': roofline_metrics['InterGPU_Comm_Ceiling_TFLOPS'],
+            'Multi_GPU_Roofline_TFLOPS': roofline_metrics['Attained_Mem_BW_GBs'],
+            'Peak_Mem_BW_GBs': roofline_metrics['InterGPU_BW_GBs'],
+            'Est_Comm_Time_s': roofline_metrics['Comm_Overhead_Pct'],
+            'Roofline_Efficiency_Pct': roofline_metrics['Roofline_Efficiency_Pct'],
+            'Peak_MemBW_Util_Pct': roofline_metrics['Bottleneck_Regime'],
+            'Model_Parameter_Size_MB': concurrency_metrics['Comm_Volume_Per_Step_MB'],
+            'Est_LogP_Comm_Time_s': concurrency_metrics['Attained_Comm_Time_s'],
+            'Computation_Comm_Overlap_Pct': concurrency_metrics['Comm_to_Comp_Ratio'],
+            'Effective_InterGPU_BW_GBs': concurrency_metrics['Network_Bottleneck_Regime']
         }
         row_dict.update(roofline_metrics)
         new_row = pd.DataFrame([row_dict])
