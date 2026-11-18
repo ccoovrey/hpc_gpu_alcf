@@ -6,7 +6,6 @@ import pandas as pd
 import torch
 import torch.nn as nn
 import torch.optim as optim
-#import torch.distributed as dist
 from loss_functions import MaskedL2Loss
 from models.unet_v2_model import UNET_V2
 from train import train_fn, val_fn
@@ -19,16 +18,15 @@ from utils import (
     model_parameters
 )
 from hpc_metrics import (
-    #get_dist_info,
     sync_and_time,
     series_level_scale_eff,
     get_gpu_roofline_specs,
     profile_step_flops_and_bytes,
     compute_epoch_roofline_metrics,
-    series_level_roofline_summary
+    series_level_roofline_summary,
+    get_model_parameter_size,
+    compute_concurrency_and_overlap_metrics
 )
-# this is being used for multi-gpu
-#import torch.distributed as dist
 
 set_seed(42)
 
@@ -151,10 +149,19 @@ def main():
     #scale_tag = "single" if world_size == 1 else f"multi_{world_size}gpus"
     # hpc comment defining: type of gpu, num epochs, date time
     hpc_comment = f"single_epochs_{num_epochs}_{now.strftime("%Y-%m-%d_%H:%M")}"
+    # old cc
+    '''
     loss_csv_path, hpc_scale_path, \
     hpc_hardware_path, model_path = model_paths(SKITTI_OUT,
                                                 MODEL_NAME,
                                                 hpc_comment)
+    '''
+    common_metric_path, model_path = model_paths(SKITTI_OUT,
+                                                 MODEL_NAME,
+                                                 hpc_comment)
+    epoch_metric_path = f"{common_metric_path}_epoch_metrics.csv"
+    hpc_scale_path = f"{common_metric_path}_hpc_scale_metrics.csv"
+    hpc_hardware_path = f"{common_metric_path}_hpc_hardware_metrics.csv"
 
     # load data - both training, validation coming from one dataset
     train_loader, val_loader, _, _ = get_loaders(
@@ -208,7 +215,7 @@ def main():
     # hardware utilization
     epoch_roofline_records = []
 
-    # create a DataFrame to hold data for scaling thruput and hardware util
+    # create a DataFrame to hold data for scaling thruput, hardware util and concur
     df = pd.DataFrame(columns=[
         'Epoch', 'Num_GPUs', 'Global_Batch_Size', 'Local_Batch_Size',
         'Train Loss', 'Validation Loss',
@@ -224,7 +231,12 @@ def main():
         'Peak_Mem_BW_GBs', 'InterGPU_BW_GBs',
         'Est_Comm_Time_s', 'Comm_Overhead_Pct',
         'Roofline_Efficiency_Pct', 'Peak_Compute_Util_Pct',
-        'Peak_MemBW_Util_Pct', 'Bottleneck_Regime'
+        'Peak_MemBW_Util_Pct', 'Bottleneck_Regime',
+        # concurrency, overlap & network bottlenecks (Ben-Nun Hoefler, 2019)
+        'Model_Parameter_Size_MB', 'Comm_Volume_Per_Step_MB',
+        'Est_LogP_Comm_Time_s', 'Attained_Comm_Time_s',
+        'Computation_Comm_Overlap_Pct', 'Comm_to_Comp_Ratio',
+        'Effective_InterGPU_BW_GBs', 'Network_Bottleneck_Regime'
     ])
 
     best_val_loss = float('inf')  # start with a high loss
@@ -237,6 +249,9 @@ def main():
     series_start_time = sync_and_time(device)
     local_samples = len(train_loader.dataset) / world_size
     num_train_steps = len(train_loader)
+
+    # Before training loop, get parameter footprint
+    total_params, model_bytes = get_model_parameter_size(model)
 
     for epoch in range(1, num_epochs + 1):
         # this is for multi-gpu
@@ -252,6 +267,21 @@ def main():
                               device=device, svd_filter=True)
         t1_train = sync_and_time(device)
         train_time = t1_train - t0_train
+
+        # approximate computation vs communication breakdown for overlap modeling
+        # (assuming pure compute time can be approximated or profiled separately)
+        # cc - these are currently hardcoded, put as arg param
+        comp_time_s = train_time * 0.85  # estimated component split or measured hook time
+        comm_time_s = train_time * 0.15
+
+        concurrency_metrics = compute_concurrency_and_overlap_metrics(
+            train_time_s=train_time,
+            comp_time_s=comp_time_s,
+            comm_time_s=comm_time_s,
+            model_bytes=model_bytes,
+            world_size=world_size,
+            inter_gpu_bw_gbs=hw_specs['inter_gpu_bw_gbs']
+        )
 
         # measure validation phase
         t0_val = sync_and_time(device)
@@ -282,10 +312,13 @@ def main():
         epoch_roofline_records.append(roofline_metrics)
 
         #if is_main_process:
+        # loss metrics
         print(f"Train loss: {train_loss:.6f} | Validation loss: {val_loss:.6f}")
+        # thruput metrics
         print(f"Train Time: {train_time:.3f}s | Val Time: {val_time:.3f}s")
         print(f"Throughput: {samples_per_sec_per_gpu:.2f} samples/s/GPU "
               f"({total_samples_per_sec:.2f} total samples/s)")
+        # roofline hardware util metrics
         print(f"Roofline [{roofline_metrics['Bottleneck_Regime']}]: "
               f"Attained = {roofline_metrics['Attained_TFLOPS_Per_GPU']:.2f} TFLOP/s/GPU "
               f"(Cluster: {roofline_metrics['Attained_Cluster_TFLOPS']:.2f} TFLOP/s) | "
@@ -294,6 +327,11 @@ def main():
               f"Inter-GPU Comm Roof: {roofline_metrics['InterGPU_Comm_Ceiling_TFLOPS']:.2f}) | "
               f"Roofline Eff: {roofline_metrics['Roofline_Efficiency_Pct']:.1f}% | "
               f"HBM BW: {roofline_metrics['Attained_Mem_BW_GBs']:.1f}/{roofline_metrics['Peak_Mem_BW_GBs']:.0f} GB/s")
+        # concurrency efficiency metrics
+        print(f"Concurrency & Overlap -> Overlap Efficiency: {concurrency_metrics['Computation_Comm_Overlap_Pct']:.1f}% | "
+              f"Comm/Comp Ratio: {concurrency_metrics['Comm_to_Comp_Ratio']:.3f} | "
+              f"Effective Net BW: {concurrency_metrics['Effective_InterGPU_BW_GBs']:.1f} GB/s | "
+              f"Network Regime: {concurrency_metrics['Network_Bottleneck_Regime']}")
 
         # append epoch row to DataFrame
         row_dict = {
@@ -307,13 +345,26 @@ def main():
             'Val_Time_s': round(val_time, 4),
             'Total_Epoch_Time_s': round(total_epoch_time, 4),
             'Samples_Per_Sec_Per_GPU': round(samples_per_sec_per_gpu, 2),
-            'Total_Samples_Per_Sec': round(total_samples_per_sec, 2)
+            'Total_Samples_Per_Sec': round(total_samples_per_sec, 2),
+            'Arithmetic_Intensity_FLOPs_Byte': round(roofline_metrics['Ridge_Point_FLOPs_Byte'], 2),
+            'Attained_TFLOPS_Per_GPU': round(roofline_metrics['Attained_Cluster_TFLOPS'], 2),
+            'Mem_Ceiling_TFLOPS': round(roofline_metrics['Compute_Ceiling_TFLOPS'], 2),
+            'Single_GPU_Roofline_TFLOPS': round(roofline_metrics['InterGPU_Comm_Ceiling_TFLOPS'], 2),
+            'Multi_GPU_Roofline_TFLOPS': round(roofline_metrics['Attained_Mem_BW_GBs'],2),
+            'Peak_Mem_BW_GBs': round(roofline_metrics['InterGPU_BW_GBs'], 2),
+            'Est_Comm_Time_s': round(roofline_metrics['Comm_Overhead_Pct'], 2),
+            'Roofline_Efficiency_Pct': round(roofline_metrics['Roofline_Efficiency_Pct'], 1),
+            'Peak_MemBW_Util_Pct': round(roofline_metrics['Bottleneck_Regime'], 2),
+            'Model_Parameter_Size_MB': round(concurrency_metrics['Comm_Volume_Per_Step_MB'], 2),
+            'Est_LogP_Comm_Time_s': round(concurrency_metrics['Attained_Comm_Time_s'], 2),
+            'Computation_Comm_Overlap_Pct': round(concurrency_metrics['Comm_to_Comp_Ratio'], 2),
+            'Effective_InterGPU_BW_GBs': round(concurrency_metrics['Network_Bottleneck_Regime'], 2)
         }
         row_dict.update(roofline_metrics)
         new_row = pd.DataFrame([row_dict])
         df = pd.concat([df, new_row], ignore_index=True)
         #if is_main_process:
-        df.to_csv(loss_csv_path, index=False)
+        df.to_csv(epoch_metric_path, index=False)
 
 
 

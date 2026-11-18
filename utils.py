@@ -305,12 +305,16 @@ def dual_mod_paths(skitti_path, vscape_path):
 
 # return output model and loss paths
 def model_paths(output_path, model_name, hpc_comment):
+    # old cc
+    '''
 	loss_path = f"{output_path}{model_name}_loss_{hpc_comment}.csv"
 	hpc_scaling_path = f"{output_path}{model_name}_hpc_scaling_{hpc_comment}.csv"
 	hpc_hardware_path = f"{output_path}{model_name}_hpc_hardware_{hpc_comment}.csv"
-	model_path = f"{output_path}{model_name}_model.pt"
+	'''
+    common_metric_path = f"{output_path}{model_name}_{hpc_comment}"
+    model_path = f"{output_path}{model_name}_model.pt"
 
-	return loss_path, hpc_scaling_path, hpc_hardware_path, model_path
+    return common_metric_path, model_path
 
 # based on modality inputs the correct modality input paths
 def get_loaders(
