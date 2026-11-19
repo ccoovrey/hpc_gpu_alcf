@@ -412,9 +412,9 @@ def compute_logp_allreduce_time(model_bytes, world_size, inter_gpu_bw_gbs, laten
 
     latency_s = latency_us * 1e-6
     # ring/tree Allreduce message transfer cost for size m bytes across P GPUs
-    # stop division by zero
-    inter_gpu_bw_gbs = 1e-10 if inter_gpu_bw_gbs == 0.0 else inter_gpu_bw_gbs
     bw_bytes_per_sec = inter_gpu_bw_gbs * 1e9
+    # stop zero division issue if zero
+    bw_bytes_per_sec = 1e-10 if bw_bytes_per_sec == 0.0 else bw_bytes_per_sec
     transfer_time = 2.0 * model_bytes * ((world_size - 1) / world_size) / bw_bytes_per_sec
     logp_time = (np.log2(world_size) * latency_s) + transfer_time
     return logp_time

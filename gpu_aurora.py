@@ -136,7 +136,8 @@ def main():
     hpc_hardware_path = f"{common_metric_path}_hpc_hardware_metrics.csv"
 
     # load data - both training, validation coming from one dataset
-    train_loader, val_loader, _, _ = get_loaders(
+    # no need for test data
+    train_loader, val_loader, _ = get_loaders(
         TVS_SET,
         MODALITY,       # 'D', 'DI', 'DL', 'DM', 'DLI', 'DLIM'
         MOD_PATHS,      # Dictionary containing all possible paths

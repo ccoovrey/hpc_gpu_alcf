@@ -209,8 +209,7 @@ def main():
 
     # load data - both training, validation coming from one dataset
     # no need to have test dataset
-    # cc - do we need to return train_sampler?
-    train_loader, val_loader, _, train_sampler = get_loaders(
+    train_loader, val_loader, _ = get_loaders(
         TVS_SET,
         MODALITY,       # 'D', 'DI', 'DL', 'DM', 'DLI', 'DLIM'
         MOD_PATHS,      # Dictionary containing all possible paths

@@ -387,7 +387,7 @@ def get_loaders(
 	val_loader = create_loader("val", tvs_set[1], shuffle=False)
 	test_loader = create_loader("test", tvs_set[2], shuffle=False)
 
-	return train_loader, val_loader, test_loader, train_sampler
+	return train_loader, val_loader, test_loader
 
 # based on modality inputs the correct modality blending input paths
 def get_blending_loader(
