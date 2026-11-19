@@ -109,10 +109,12 @@ def get_gpu_roofline_specs(device: torch.device, world_size: int) -> dict:
     props = torch.cuda.get_device_properties(device)
 
     # hardware database
-    # peak_tflops_tc:   FP16/TF32 Tensor Core (TC) dense peak (TFLOP/s)
-    # peak_tflops_fp32: Non-TC FP32 peak (TFLOP/s)
-    # peak_mem_bw_gbs:  Peak memory bandwidth GB/s
-    # inter_gpu_bw_gbs: Inter GPU bandwidth GB/s
+    """
+    peak_tflops_tc:   FP16/TF32 Tensor Core (TC) dense peak (TFLOP/s)
+    peak_tflops_fp32: Non-TC FP32 peak (TFLOP/s)
+    peak_mem_bw_gbs:  Peak memory bandwidth GB/s
+    inter_gpu_bw_gbs: Inter GPU bandwidth GB/s
+    """
     # Polaris from (ALCF, 2022), SM = streaming multiprocessor
     if "A100-SXM4-40GB" in gpu_name or "A100" in gpu_name:
         peak_tflops_tc = 312.0       # 108 SMs x 4 TC x 512 x 1.41 GHz / 1000

@@ -116,15 +116,11 @@ def main():
     # retrieve hardware roofline ceilings
     hw_specs = get_gpu_roofline_specs(device, world_size)
 
-    #if is_main_process:
     print(f"Using device: {device} | World Size (N GPUs): {world_size}")
     print(f"Global Batch Size: {global_batch_size} | Local Batch Size per GPU: {local_batch_size}")
-    # need to get hw specs filled out
-    '''
     print(f"Hardware: {hw_specs['gpu_name']} | Peak TC: {hw_specs['peak_tflops_tc']} TFLOP/s | "
           f"HBM BW: {hw_specs['peak_mem_bw_gbs']} GB/s | Inter-GPU BW: {hw_specs['inter_gpu_bw_gbs']} GB/s | "
           f"Ridge Point: {hw_specs['ridge_point_tc']:.2f} FLOPs/Byte")
-    '''
     if torch.xpu.is_available():
         print(f"Device Name: {torch.xpu.get_device_name(device)}")
 
@@ -132,12 +128,6 @@ def main():
     MOD_PATHS = mod_paths(SKITTI_INPUT)
     # hpc comment defining: type of gpu, num epochs, date time
     hpc_comment = f"single_epochs_{num_epochs}_{now.strftime("%Y-%m-%d_%H:%M")}"
-    '''
-    loss_csv_path, hpc_scale_path, \
-    hpc_hardware_path, model_path = model_paths(SKITTI_OUT,
-                                                MODEL_NAME,
-                                                hpc_comment)
-    '''
     common_metric_path, model_path = model_paths(SKITTI_OUT,
                                                  MODEL_NAME,
                                                  hpc_comment)
@@ -157,12 +147,6 @@ def main():
 
     model = UNET_V2(in_channels=IN_CHANNELS,
                     out_channels=OUT_CHANNELS).to(device)
-
-    # this is for multi-gpu
-    '''
-    if world_size > 1 and dist.is_initialized():
-        model = DDP(model, device_ids=[local_rank], output_device=local_rank)
-    '''
 
     loss_fn = MaskedL2Loss()
     mse_loss_fn = nn.MSELoss()
@@ -184,7 +168,6 @@ def main():
         use_amp=(device.type == "xpu")
     )
 
-    #if is_main_process:
     print(f"Model Profile -> {profile_stats['flops_per_sample']/1e9:.2f} GFLOPs/sample | "
           f"{profile_stats['mem_bytes_per_sample']/1e6:.2f} MB/sample | "
           f"Arithmetic Intensity (I): {profile_stats['arithmetic_intensity']:.2f} FLOPs/Byte")
@@ -222,27 +205,17 @@ def main():
     ])
 
     best_val_loss = float('inf')  # start with a high loss
-    #if is_main_process:
     print(f"Executing {MODEL_NAME} for {num_epochs} Training...")
 
-    # start series timer
-    '''
-    if dist.is_initialized():
-        dist.barrier()
-    '''
     # Before training loop, get parameter footprint
     total_params, model_bytes = get_model_parameter_size(model)
 
+    # start series timer
     series_start_time = sync_and_time(device)
     local_samples = len(train_loader.dataset) / world_size
     num_train_steps = len(train_loader)
 
     for epoch in range(1, num_epochs + 1):
-        # this is for multi-gpu
-        #if hasattr(train_loader.sampler, "set_epoch"):
-        #    train_loader.sampler.set_epoch(epoch)
-
-        #if is_main_process:
         print(f"Epoch {epoch} of {num_epochs}")
 
         # measure training phase
@@ -295,7 +268,6 @@ def main():
         epoch_samples_per_sec_gpu.append(samples_per_sec_per_gpu)
         epoch_roofline_records.append(roofline_metrics)
 
-        #if is_main_process:
         # loss metrics
         print(f"Train loss: {train_loss:.6f} | Validation loss: {val_loss:.6f}")
         # thruput metrics
@@ -347,7 +319,6 @@ def main():
         row_dict.update(roofline_metrics)
         new_row = pd.DataFrame([row_dict])
         df = pd.concat([df, new_row], ignore_index=True)
-        #if is_main_process:
         df.to_csv(epoch_metric_path, index=False)
 
 
@@ -355,23 +326,13 @@ def main():
         # save model if validation loss has decreased
         if val_loss < best_val_loss:
             print("Validation loss decreased ({:.6f} --> {:.6f}).  Saving model ...".format(best_val_loss, val_loss))
-            # more for multi-gpu
-            #state_dict = model.module.state_dict() if hasattr(model, "module") else model.state_dict()
             torch.save(model.state_dict(), model_path)
             best_val_loss = val_loss
 
-    # old cc
-    # end overall series timer
-    '''
-    if dist.is_initialized():
-        dist.barrier()
-    '''
     series_end_time = sync_and_time(device)
     total_series_time = series_end_time - series_start_time
     total_train_series_time = sum(epoch_train_times)
 
-    # no need to do, b/c only single gpu
-    #if is_main_process:
     # hpc_scale: scaling thruput csv summary
     summary_df = series_level_scale_eff(epoch_samples_per_sec_gpu,
                                         total_train_series_time,

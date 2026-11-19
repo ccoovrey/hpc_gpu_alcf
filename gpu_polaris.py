@@ -116,7 +116,6 @@ def main():
     # retrieve hardware roofline ceilings
     hw_specs = get_gpu_roofline_specs(device, world_size)
 
-    #if is_main_process:
     print(f"Using device: {device} | World Size (N GPUs): {world_size}")
     print(f"Global Batch Size: {global_batch_size} | Local Batch Size per GPU: {local_batch_size}")
     print(f"Hardware: {hw_specs['gpu_name']} | Peak TC: {hw_specs['peak_tflops_tc']} TFLOP/s | "
@@ -207,7 +206,6 @@ def main():
     ])
 
     best_val_loss = float('inf')  # start with a high loss
-    #if is_main_process:
     print(f"Executing {MODEL_NAME} for {num_epochs} Training...")
 
     # Before training loop, get parameter footprint

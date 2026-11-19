@@ -305,12 +305,6 @@ def dual_mod_paths(skitti_path, vscape_path):
 
 # return output model and loss paths
 def model_paths(output_path, model_name, hpc_comment):
-    # old cc
-    '''
-	loss_path = f"{output_path}{model_name}_loss_{hpc_comment}.csv"
-	hpc_scaling_path = f"{output_path}{model_name}_hpc_scaling_{hpc_comment}.csv"
-	hpc_hardware_path = f"{output_path}{model_name}_hpc_hardware_{hpc_comment}.csv"
-	'''
     common_metric_path = f"{output_path}{model_name}_{hpc_comment}"
     model_path = f"{output_path}{model_name}_model.pt"
 
