@@ -172,7 +172,7 @@ def main():
         device = torch.device("cpu")
 
     # retrieve hardware roofline ceilings
-    hw_specs = get_gpu_roofline_specs(device, world_size)
+    hw_specs = get_gpu_roofline_specs(device, world_size, is_polaris=False)
 
     if is_main_process:
         print(f"Using device: {device} | World Size (N GPUs): {world_size}")

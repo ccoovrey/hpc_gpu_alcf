@@ -86,7 +86,7 @@ def series_level_scale_eff(epoch_samples_per_sec_gpu,
     return summary_df
 
 # roofline model utilities (Williams et al., 2009)
-def get_gpu_roofline_specs(device: torch.device, world_size: int) -> dict:
+def get_gpu_roofline_specs(device: torch.device, world_size: int, is_polaris=True) -> dict:
     """
     Returns theoretical hardware ceilings for Roofline analysis:
       - peak_tflops_fp16_tc: Peak Tensor Core FP16/BF16 Compute (TFLOP/s)
@@ -95,7 +95,8 @@ def get_gpu_roofline_specs(device: torch.device, world_size: int) -> dict:
       - inter_gpu_bw_gbs:    Unidirectional/Bidirectional Interconnect BW (GB/s)
       - ridge_point_tc:      I_ridge = Peak Compute / Peak Mem BW (FLOPs/Byte)
     """
-    if not torch.cuda.is_available():
+    if (not torch.cuda.is_available() and is_polaris) or (not torch.xpu.is_available() and \
+        not is_polaris):
         return {
             "gpu_name": "CPU",
             "peak_tflops_tc": 1.0,
@@ -105,8 +106,15 @@ def get_gpu_roofline_specs(device: torch.device, world_size: int) -> dict:
             "ridge_point_tc": 20.0,
         }
 
-    gpu_name = torch.cuda.get_device_name(device)
-    props = torch.cuda.get_device_properties(device)
+    # cc
+    #gpu_name = torch.cuda.get_device_name(device)
+    #props = torch.cuda.get_device_properties(device)
+    if is_polaris:
+        gpu_name = torch.cuda.get_device_name(device)
+        props = torch.cuda.get_device_properties(device)
+    else:
+        gpu_name = torch.xpu.get_device_name(device)
+        props = torch.xpu.get_device_properties(device)
 
     # hardware database
     """
@@ -404,6 +412,8 @@ def compute_logp_allreduce_time(model_bytes, world_size, inter_gpu_bw_gbs, laten
 
     latency_s = latency_us * 1e-6
     # ring/tree Allreduce message transfer cost for size m bytes across P GPUs
+    # stop division by zero
+    inter_gpu_bw_gbs = 1e-10 if inter_gpu_bw_gbs == 0.0 else inter_gpu_bw_gbs
     bw_bytes_per_sec = inter_gpu_bw_gbs * 1e9
     transfer_time = 2.0 * model_bytes * ((world_size - 1) / world_size) / bw_bytes_per_sec
     logp_time = (np.log2(world_size) * latency_s) + transfer_time

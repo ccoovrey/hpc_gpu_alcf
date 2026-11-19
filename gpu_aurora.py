@@ -114,7 +114,7 @@ def main():
         device = torch.device("cpu")
 
     # retrieve hardware roofline ceilings
-    hw_specs = get_gpu_roofline_specs(device, world_size)
+    hw_specs = get_gpu_roofline_specs(device, world_size, is_polaris=False)
 
     print(f"Using device: {device} | World Size (N GPUs): {world_size}")
     print(f"Global Batch Size: {global_batch_size} | Local Batch Size per GPU: {local_batch_size}")
