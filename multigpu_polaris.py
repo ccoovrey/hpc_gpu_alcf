@@ -89,15 +89,27 @@ def main():
         default=2500,
         help="Validation image size (default: 2500)"
     )
+    # baseline t1
+    parser.add_argument(
+        "--baseline_t1",
+        type=int,
+        default=None,
+        help="Baseline T1 (default: None)"
+    )
     args = parser.parse_args()
     num_epochs = args.epochs
     batch_size = args.batch_size
     train_size = args.train
     valid_size = args.valid
+    baseline_t1 = args.baseline_t1
 
     # define default batch_size if not defined
     if batch_size is None:
         batch_size = 64
+
+    # define baseline t1 if not None
+    if baseline_t1 is not None:
+        baseline_t1 = baseline_t1 * 1.0
 
     ## setup hpc scaling thruput metrics
     # treat CLI batch_size as Global Batch Size for Strong Scaling
@@ -397,8 +409,9 @@ def main():
         summary_df = series_level_scale_eff(epoch_samples_per_sec_gpu,
                                             total_train_series_time,
                                             total_series_time, num_epochs,
-                                            global_batch_size)
-
+                                            global_batch_size,
+                                            baseline_t1
+        )
         summary_df.to_csv(hpc_scale_path, index=False)
 
         # hpc_hardware: roofline hardware utilization csv summary

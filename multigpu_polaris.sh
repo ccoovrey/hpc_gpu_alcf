@@ -25,4 +25,5 @@ echo "Running on node: $(hostname)"
 echo "Using Python: $(which python)"
 
 # Execute training script using torchrun for multi-gpu
-torchrun --nproc_per_node=${N_GPUS} multigpu_polaris.py --epochs 3 --batch_size 64 --train 1000 --valid 1000
+torchrun --nproc_per_node=${N_GPUS} multigpu_polaris.py --epochs 1 --baseline_t1 210 \
+--batch_size 64 --train 7500 --valid 2500
