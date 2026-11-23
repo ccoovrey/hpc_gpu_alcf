@@ -35,5 +35,5 @@ PPN=2
 
 # execute training using mpiexec for Intel XPU / oneCCL integration
 # using rank 8 to eliminate worker contention
-mpiexec -n ${WORLD_SIZE} --ppn ${PPN} --cpu-bind depth -d 8 python multigpu_aurora.py \
+mpiexec -n ${WORLD_SIZE} --ppn ${PPN} --cpu-bind depth -d 8 python3 multigpu_aurora.py \
 --epochs 10 --baseline_t1 2299 --batch_size 64 --train 7500 --valid 2500

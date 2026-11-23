@@ -457,6 +457,7 @@ def main():
                                             total_train_series_time,
                                             total_series_time, num_epochs,
                                             global_batch_size,
+                                            world_size,
                                             baseline_t1
         )
         summary_df.to_csv(hpc_scale_path, index=False)

@@ -23,9 +23,11 @@ export MASTER_PORT=29500
 # number of gpus per node on polaris
 # old cc
 #N_GPUS=4
+#export NCCL_MULTI_RANK_GPU_ENABLE=1
 NNODES=$(wc -l < "$PBS_NODEFILE")
-NGPUS_PER_NODE=4
-NTOTRANKS=$((NNODES * NGPUS_PER_NODE))
+#NGPUS_PER_NODE=4
+#NTOTRANKS=$((NNODES * NGPUS_PER_NODE))
+N_GPUS=4
 
 # Print job setup details
 echo "Job ID: ${PBS_JOBID}"
@@ -36,6 +38,9 @@ echo "Using Python: $(which python)"
 # old cc
 #torchrun --nproc_per_node=${N_GPUS} multigpu_polaris.py --epochs 1 --baseline_t1 210 \
 #--batch_size 64 --train 7500 --valid 2500
-mpiexec -n "${NTOTRANKS}" --ppn "${NGPUS_PER_NODE}" --cpu-bind depth -d 8 \
-python multigpu_polaris.py --epochs 1 --baseline_t1 210 --batch_size 64 \
---train 7500 --valid 2500
+#mpiexec -n "${NTOTRANKS}" --ppn "${NGPUS_PER_NODE}" --cpu-bind depth -d 8 \
+#python multigpu_polaris.py --epochs 1 --baseline_t1 210 --batch_size 64 \
+#--train 7500 --valid 2500
+mpiexec -n "${NNODES}" --ppn 1 --cpu-bind depth -d 8 \
+torchrun --nnodes="${NNODES}" --nproc_per_node="${N_GPUS}" \
+multigpu_polaris.py --epochs 1 --baseline_t1 210 --batch_size 64 --train 7500 --valid 2500
