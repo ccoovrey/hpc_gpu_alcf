@@ -53,10 +53,18 @@ OUTPUT_INTENSITY = os.getenv("OUTPUT_INTENSITY")
 OUTPUT_MR = os.getenv("OUTPUT_MR")
 
 # initialize distributed data parallel (DDP) environment
+# old cc
+'''
 dist.init_process_group(backend="nccl")
 local_rank = int(os.environ["LOCAL_RANK"])
 global_rank = int(os.environ["RANK"])
 world_size = int(os.environ["WORLD_SIZE"])
+'''
+# polaris sets PML LOCAL RANK, RANK and SIZE or fallback to 0, 1
+local_rank = int(os.environ.get("PMI_LOCAL_RANK", os.environ.get("LOCAL_RANK", 0)))
+rank = int(os.environ.get("PMI_RANK", os.environ.get("RANK", 0)))
+world_size = int(os.environ.get("PMI_SIZE", os.environ.get("WORLD_SIZE", 1)))
+global_rank = rank
 
 def main():
     # set up argument parser
@@ -116,7 +124,7 @@ def main():
     global_batch_size = batch_size
 
     # optional: pass T_1 (seconds) when running N > 1 GPUs
-    baseline_t1 = getattr(args, "baseline_t1", None)
+    #baseline_t1 = getattr(args, "baseline_t1", None)
 
     rank, world_size, local_rank = get_dist_info()
     is_main_process = (rank == 0)
@@ -140,6 +148,8 @@ def main():
         torch.cuda.set_device(device)
     else:
         device = torch.device("cpu")
+
+    dist.init_process_group(backend="nccl", rank=rank, world_size=world_size)
 
     # retrieve hardware roofline ceilings
     hw_specs = get_gpu_roofline_specs(device, world_size)
