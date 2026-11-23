@@ -37,5 +37,5 @@ echo "Using Python: $(which python)"
 #torchrun --nproc_per_node=${N_GPUS} multigpu_polaris.py --epochs 1 --baseline_t1 210 \
 #--batch_size 64 --train 7500 --valid 2500
 mpiexec -n "${NTOTRANKS}" --ppn "${NGPUS_PER_NODE}" --cpu-bind depth -d 8 \
-multigpu_polaris.py --epochs 1 --baseline_t1 210 --batch_size 64 \
+python multigpu_polaris.py --epochs 1 --baseline_t1 210 --batch_size 64 \
 --train 7500 --valid 2500

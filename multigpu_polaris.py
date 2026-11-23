@@ -1,5 +1,6 @@
 import argparse
 import os
+import socket
 from datetime import datetime
 from dotenv import load_dotenv
 import pandas as pd
@@ -64,7 +65,31 @@ world_size = int(os.environ["WORLD_SIZE"])
 local_rank = int(os.environ.get("PMI_LOCAL_RANK", os.environ.get("LOCAL_RANK", 0)))
 rank = int(os.environ.get("PMI_RANK", os.environ.get("RANK", 0)))
 world_size = int(os.environ.get("PMI_SIZE", os.environ.get("WORLD_SIZE", 1)))
+
 global_rank = rank
+
+# export standard PyTorch environment variables required for env:// init
+os.environ["RANK"] = str(rank)
+os.environ["WORLD_SIZE"] = str(world_size)
+
+# set MASTER_ADDR and MASTER_PORT from PBS_NODEFILE if not already defined
+if "MASTER_ADDR" not in os.environ:
+    if "PBS_NODEFILE" in os.environ:
+        with open(os.environ["PBS_NODEFILE"], "r") as f:
+            os.environ["MASTER_ADDR"] = f.readline().strip()
+    else:
+        os.environ["MASTER_ADDR"] = socket.gethostname()
+
+if "MASTER_PORT" not in os.environ:
+    os.environ["MASTER_PORT"] = "29500"
+
+# initialize process group with nvidia nccl backend
+dist.init_process_group(
+    backend="nccl",
+    init_method="env://",
+    rank=rank,
+    world_size=world_size
+)
 
 def main():
     # set up argument parser
@@ -149,7 +174,7 @@ def main():
     else:
         device = torch.device("cpu")
 
-    dist.init_process_group(backend="nccl", rank=rank, world_size=world_size)
+    #dist.init_process_group(backend="nccl", rank=rank, world_size=world_size)
 
     # retrieve hardware roofline ceilings
     hw_specs = get_gpu_roofline_specs(device, world_size)
