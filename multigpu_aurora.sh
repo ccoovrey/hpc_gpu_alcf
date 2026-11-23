@@ -1,7 +1,7 @@
 #!/bin/bash -l
 #PBS -N multigpu_aurora
 #PBS -l select=2
-#PBS -l walltime=01:00:00
+#PBS -l walltime=00:30:00
 #PBS -q debug
 #PBS -A PIGAN
 #PBS -l filesystems=home
@@ -35,5 +35,5 @@ PPN=2
 
 # execute training using mpiexec for Intel XPU / oneCCL integration
 # using rank 8 to eliminate worker contention
-mpiexec -n ${WORLD_SIZE} --ppn ${PPN} --cpu-bind depth -d 8 python3 multigpu_aurora.py \
---epochs 10 --baseline_t1 2299 --batch_size 64 --train 7500 --valid 2500
+mpiexec -n ${WORLD_SIZE} --ppn ${PPN} --cpu-bind depth -d 8 python multigpu_aurora.py \
+--epochs 3 --baseline_t1 904 --batch_size 64 --train 7500 --valid 2500
