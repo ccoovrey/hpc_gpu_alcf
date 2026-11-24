@@ -106,9 +106,6 @@ def get_gpu_roofline_specs(device: torch.device, world_size: int, is_polaris=Tru
             "ridge_point_tc": 20.0,
         }
 
-    # cc
-    #gpu_name = torch.cuda.get_device_name(device)
-    #props = torch.cuda.get_device_properties(device)
     if is_polaris:
         gpu_name = torch.cuda.get_device_name(device)
         props = torch.cuda.get_device_properties(device)

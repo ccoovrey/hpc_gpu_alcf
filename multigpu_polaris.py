@@ -62,15 +62,37 @@ global_rank = int(os.environ["RANK"])
 world_size = int(os.environ["WORLD_SIZE"])
 '''
 # polaris sets PML LOCAL RANK, RANK and SIZE or fallback to 0, 1
-local_rank = int(os.environ.get("PMI_LOCAL_RANK", os.environ.get("LOCAL_RANK", 0)))
+'''
 rank = int(os.environ.get("PMI_RANK", os.environ.get("RANK", 0)))
+local_rank = int(os.environ.get("PMI_LOCAL_RANK", os.environ.get("LOCAL_RANK", 0)))
 world_size = int(os.environ.get("PMI_SIZE", os.environ.get("WORLD_SIZE", 1)))
+'''
+# global rank and local rank within the node
+rank = int(os.environ.get("PALS_RANKID", os.environ.get("PMI_RANK", 0)))
+local_rank = int(
+    os.environ.get(
+        "PALS_LOCAL_RANKID",
+        os.environ.get("PMI_LOCAL_RANK", rank % 4),
+    )
+)
+
+# use explicit world size
+if "WORLD_SIZE" in os.environ:
+    world_size = int(os.environ["WORLD_SIZE"])
+elif "PBS_NODEFILE" in os.environ and "PALS_LOCAL_SIZE" in os.environ:
+    with open(os.environ["PBS_NODEFILE"], "r") as f:
+        num_nodes = len({line.strip().split(".")[0] for line in f if line.strip()})
+    world_size = num_nodes * int(os.environ["PALS_LOCAL_SIZE"])
+elif "PALS_SIZE" in os.environ:
+    world_size = int(os.environ["PALS_SIZE"])
+else:
+    world_size = 1
 
 global_rank = rank
 
 # export standard PyTorch environment variables required for env:// init
-os.environ["RANK"] = str(rank)
-os.environ["WORLD_SIZE"] = str(world_size)
+#os.environ["RANK"] = str(rank)
+#os.environ["WORLD_SIZE"] = str(world_size)
 
 # set MASTER_ADDR and MASTER_PORT from PBS_NODEFILE if not already defined
 if "MASTER_ADDR" not in os.environ:
