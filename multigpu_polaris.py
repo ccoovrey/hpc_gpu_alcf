@@ -54,19 +54,18 @@ OUTPUT_INTENSITY = os.getenv("OUTPUT_INTENSITY")
 OUTPUT_MR = os.getenv("OUTPUT_MR")
 
 # initialize distributed data parallel (DDP) environment
-# old cc
-'''
 dist.init_process_group(backend="nccl")
 local_rank = int(os.environ["LOCAL_RANK"])
 global_rank = int(os.environ["RANK"])
 world_size = int(os.environ["WORLD_SIZE"])
-'''
+
+# old cc
 # polaris sets PML LOCAL RANK, RANK and SIZE or fallback to 0, 1
 '''
 rank = int(os.environ.get("PMI_RANK", os.environ.get("RANK", 0)))
 local_rank = int(os.environ.get("PMI_LOCAL_RANK", os.environ.get("LOCAL_RANK", 0)))
 world_size = int(os.environ.get("PMI_SIZE", os.environ.get("WORLD_SIZE", 1)))
-'''
+
 # global rank and local rank within the node
 rank = int(os.environ.get("PALS_RANKID", os.environ.get("PMI_RANK", 0)))
 local_rank = int(
@@ -112,6 +111,7 @@ dist.init_process_group(
     rank=rank,
     world_size=world_size
 )
+'''
 
 def main():
     # set up argument parser
@@ -317,7 +317,8 @@ def main():
         print(f"Executing {MODEL_NAME} for {num_epochs} Training...")
 
     # Before training loop, get parameter footprint
-    total_params, model_bytes = get_model_parameter_size(model)
+    #total_params, model_bytes = get_model_parameter_size(model)
+    _, model_bytes = get_model_parameter_size(model)
 
     # start series timer
     if dist.is_initialized():
