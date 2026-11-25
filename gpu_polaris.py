@@ -210,7 +210,7 @@ def main():
     print(f"Executing {MODEL_NAME} for {num_epochs} Training...")
 
     # Before training loop, get parameter footprint
-    total_params, model_bytes = get_model_parameter_size(model)
+    _, model_bytes = get_model_parameter_size(model)
 
     # start series timer
     series_start_time = sync_and_time(device)
@@ -338,7 +338,7 @@ def main():
                                         total_train_series_time,
                                         total_series_time, num_epochs,
                                         global_batch_size
-        )
+    )
     summary_df.to_csv(hpc_scale_path, index=False)
 
     # hpc_hardware: roofline hardware utilization csv summary

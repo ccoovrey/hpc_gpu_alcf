@@ -22,4 +22,4 @@ echo "Running on node: $(hostname)"
 echo "Using Python: $(which python)"
 
 # Execute training script
-python gpu_polaris.py --epochs 3 --batch_size 64 --train 1000 --valid 1000
+python gpu_polaris.py --epochs 3 --batch_size 64 --train 7500 --valid 2500

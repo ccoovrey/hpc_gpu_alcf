@@ -146,15 +146,13 @@ def main():
     if batch_size is None:
         batch_size = 64
 
+    # optional: pass T_1 (seconds) when running N > 1 GPUs
     if baseline_t1 is not None:
         baseline_t1 = baseline_t1 * 1.0
 
     ## setup hpc scaling thruput metrics
     # treat CLI batch_size as Global Batch Size for Strong Scaling
     global_batch_size = batch_size
-
-    # optional: pass T_1 (seconds) when running N > 1 GPUs
-    #baseline_t1 = getattr(args, "baseline_t1", None)
 
     rank, world_size, local_rank = get_dist_info()
     is_main_process = (rank == 0)

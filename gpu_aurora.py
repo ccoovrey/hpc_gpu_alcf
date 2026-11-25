@@ -209,7 +209,7 @@ def main():
     print(f"Executing {MODEL_NAME} for {num_epochs} Training...")
 
     # Before training loop, get parameter footprint
-    total_params, model_bytes = get_model_parameter_size(model)
+    _, model_bytes = get_model_parameter_size(model)
 
     # start series timer
     series_start_time = sync_and_time(device)

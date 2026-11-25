@@ -59,60 +59,6 @@ local_rank = int(os.environ["LOCAL_RANK"])
 global_rank = int(os.environ["RANK"])
 world_size = int(os.environ["WORLD_SIZE"])
 
-# old cc
-# polaris sets PML LOCAL RANK, RANK and SIZE or fallback to 0, 1
-'''
-rank = int(os.environ.get("PMI_RANK", os.environ.get("RANK", 0)))
-local_rank = int(os.environ.get("PMI_LOCAL_RANK", os.environ.get("LOCAL_RANK", 0)))
-world_size = int(os.environ.get("PMI_SIZE", os.environ.get("WORLD_SIZE", 1)))
-
-# global rank and local rank within the node
-rank = int(os.environ.get("PALS_RANKID", os.environ.get("PMI_RANK", 0)))
-local_rank = int(
-    os.environ.get(
-        "PALS_LOCAL_RANKID",
-        os.environ.get("PMI_LOCAL_RANK", rank % 4),
-    )
-)
-
-# use explicit world size
-if "WORLD_SIZE" in os.environ:
-    world_size = int(os.environ["WORLD_SIZE"])
-elif "PBS_NODEFILE" in os.environ and "PALS_LOCAL_SIZE" in os.environ:
-    with open(os.environ["PBS_NODEFILE"], "r") as f:
-        num_nodes = len({line.strip().split(".")[0] for line in f if line.strip()})
-    world_size = num_nodes * int(os.environ["PALS_LOCAL_SIZE"])
-elif "PALS_SIZE" in os.environ:
-    world_size = int(os.environ["PALS_SIZE"])
-else:
-    world_size = 1
-
-global_rank = rank
-
-# export standard PyTorch environment variables required for env:// init
-#os.environ["RANK"] = str(rank)
-#os.environ["WORLD_SIZE"] = str(world_size)
-
-# set MASTER_ADDR and MASTER_PORT from PBS_NODEFILE if not already defined
-if "MASTER_ADDR" not in os.environ:
-    if "PBS_NODEFILE" in os.environ:
-        with open(os.environ["PBS_NODEFILE"], "r") as f:
-            os.environ["MASTER_ADDR"] = f.readline().strip()
-    else:
-        os.environ["MASTER_ADDR"] = socket.gethostname()
-
-if "MASTER_PORT" not in os.environ:
-    os.environ["MASTER_PORT"] = "29500"
-
-# initialize process group with nvidia nccl backend
-dist.init_process_group(
-    backend="nccl",
-    init_method="env://",
-    rank=rank,
-    world_size=world_size
-)
-'''
-
 def main():
     # set up argument parser
     parser = argparse.ArgumentParser(description="Train Multi-GPU UNet-V2 model")
@@ -170,9 +116,6 @@ def main():
     # treat CLI batch_size as Global Batch Size for Strong Scaling
     global_batch_size = batch_size
 
-    # optional: pass T_1 (seconds) when running N > 1 GPUs
-    #baseline_t1 = getattr(args, "baseline_t1", None)
-
     rank, world_size, local_rank = get_dist_info()
     is_main_process = (rank == 0)
 
@@ -196,8 +139,6 @@ def main():
     else:
         device = torch.device("cpu")
 
-    #dist.init_process_group(backend="nccl", rank=rank, world_size=world_size)
-
     # retrieve hardware roofline ceilings
     hw_specs = get_gpu_roofline_specs(device, world_size)
 
@@ -209,7 +150,6 @@ def main():
               f"Ridge Point: {hw_specs['ridge_point_tc']:.2f} FLOPs/Byte")
     if torch.cuda.is_available():
         print(f"Device Name: {torch.cuda.get_device_name(device)}")
-
 
     MOD_PATHS = mod_paths(SKITTI_INPUT)
 
