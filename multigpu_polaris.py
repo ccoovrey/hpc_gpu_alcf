@@ -215,13 +215,6 @@ def main():
 
     # hpc comment defining: type of gpu, num epochs, date time
     hpc_comment = f"multi_epochs_{num_epochs}_{now.strftime("%Y-%m-%d_%H:%M")}"
-    # old cc
-    '''
-    loss_csv_path, hpc_scale_path, \
-    hpc_hardware_path, model_path = model_paths(SKITTI_OUT,
-                                                MODEL_NAME,
-                                                hpc_comment)
-    '''
     common_metric_path, model_path = model_paths(SKITTI_OUT,
                                                  MODEL_NAME,
                                                  hpc_comment)
@@ -468,8 +461,8 @@ def main():
                                             total_train_series_time,
                                             total_series_time, num_epochs,
                                             global_batch_size,
-                                            world_size,
-                                            baseline_t1
+                                            world_size=world_size,
+                                            baseline_t1=baseline_t1
         )
         summary_df.to_csv(hpc_scale_path, index=False)
 

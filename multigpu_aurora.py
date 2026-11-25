@@ -195,15 +195,9 @@ def main():
         print(f"Device Name: {torch.xpu.get_device_name(local_rank)}")
 
     MOD_PATHS = mod_paths(SKITTI_INPUT)
+
     # hpc comment defining: type of gpu, num epochs, date time
     hpc_comment = f"multi_epochs_{num_epochs}_{now.strftime("%Y-%m-%d_%H:%M")}"
-    # old cc
-    '''
-    loss_csv_path, hpc_scale_path, \
-    hpc_hardware_path, model_path = model_paths(SKITTI_OUT,
-                                                MODEL_NAME,
-                                                hpc_comment)
-    '''
     common_metric_path, model_path = model_paths(SKITTI_OUT,
                                                  MODEL_NAME,
                                                  hpc_comment)
@@ -307,7 +301,7 @@ def main():
         print(f"Executing {MODEL_NAME} for {num_epochs} Training...")
 
     # Before training loop, get parameter footprint
-    total_params, model_bytes = get_model_parameter_size(model)
+    _, model_bytes = get_model_parameter_size(model)
 
     # start series timer
     if dist.is_initialized():
