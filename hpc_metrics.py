@@ -1,5 +1,6 @@
 # hpc_metrics.py
 import os
+import math
 import time
 import numpy as np
 import torch
@@ -28,7 +29,9 @@ def series_level_scale_eff(epoch_samples_per_sec_gpu,
                            global_batch_size,
                            model_name='UNet_V2',
                            world_size=1,
-                           baseline_t1=None):
+                           baseline_t1=None,
+                           baseline_t1_same_epochs=None,
+                           epoch_sample_counts_per_gpu=None):
     '''
     Series Level Summary and Scaling Efficency report
     + epoch samples per sec gpu
@@ -40,47 +43,105 @@ def series_level_scale_eff(epoch_samples_per_sec_gpu,
     + multi-gpu inputs
       - world_size
       - baseline_t1
+      - baseline_t1_same_epochs
+      - epoch_sample_counts_per_gpu
+
+    Definitions:
+    - Es (fixed 1-epoch, 1-GPU baseline): 100 * T_1 / (N * T_N)
+    - Es_matched (same-epoch, 1-GPU baseline, optional): 100 * T_{1,E} / (N * T_{N,E})
+    - Steady-state throughput: mean across epochs 2..E (None when num_epochs <= 1)
     '''
+    # error checking
+    if num_epochs < 1:
+        raise ValueError("num_epochs must be >= 1")
+    if world_size < 1:
+        raise ValueError("world_size must be >= 1")
+    if len(epoch_samples_per_sec_gpu) != num_epochs:
+        raise ValueError(
+            f"Expected {num_epochs} epoch throughput values, got {len(epoch_samples_per_sec_gpu)}"
+        )
+    if total_train_series_time <= 0:
+        raise ValueError("total_train_series_time must be > 0")
+
+    # mean throughput across all epochs (sample-weighted if counts provided, else rate mean)
+    if epoch_sample_counts_per_gpu is not None:
+        if len(epoch_sample_counts_per_gpu) != num_epochs:
+            raise ValueError("epoch_sample_counts_per_gpu must match num_epochs")
+        total_samples_per_gpu = sum(epoch_sample_counts_per_gpu)
+        total_epoch_compute_s = sum(
+            cnt / sps if sps > 0 else 0.0
+            for cnt, sps in zip(epoch_sample_counts_per_gpu, epoch_samples_per_sec_gpu)
+        )
+        mean_sps = (
+            total_samples_per_gpu / total_epoch_compute_s
+            if total_epoch_compute_s > 0
+            else 0.0
+        )
+    else:
+        mean_sps = sum(epoch_samples_per_sec_gpu) / num_epochs
+
     # exclude epoch 1 from steady-state average if num_epochs > 1 (avoids CUDA/cuDNN warmup skew)
-    steady_state_sps = (
-        sum(epoch_samples_per_sec_gpu[1:]) / len(epoch_samples_per_sec_gpu[1:])
-        if num_epochs > 1 else epoch_samples_per_sec_gpu[0]
-    )
+    if num_epochs > 1:
+        post_warmup = epoch_sample_counts_per_gpu[1:]
+        steady_state_sps = sum(post_warmup) / len(post_warmup)
+    else:
+        steady_state_sps = None
 
     # calculate scaling efficiency Es = 100 * (T_1 / (N * T_N))
-    if world_size == 1:
-        scaling_efficiency = 100.0
-        t1_ref = total_train_series_time
-    elif baseline_t1 is not None:
+    if baseline_t1 is not None and baseline_t1 > 0:
         scaling_efficiency = 100.0 * (baseline_t1 / (world_size * total_train_series_time))
-        t1_ref = baseline_t1
     else:
         scaling_efficiency = None
-        t1_ref = None
 
-    print("\n" + "=" * 60)
+    # same-epoch parallel scaling efficiency: 100 * T_{1,E} / (N * T_{N,E})
+    if baseline_t1_same_epochs is not None and baseline_t1_same_epochs > 0:
+        matched_epoch_efficiency = 100.0 * (
+            baseline_t1_same_epochs / (world_size * total_train_series_time)
+        )
+    else:
+        matched_epoch_efficiency = None
+
+    steady_str = f"{steady_state_sps:.2f} samples/s/GPU" if steady_state_sps is not None else "N/A (1 epoch)"
+    es_str = (
+        f"{scaling_efficiency:.2f}% (T_1={baseline_t1:.3f}s)"
+        if scaling_efficiency is not None
+        else "N/A (pass baseline_t1 for 1 GPU, 1 epoch)"
+    )
+    es_matched_str = (
+        f"{matched_epoch_efficiency:.2f}% (T_1,E={baseline_t1_same_epochs:.3f}s)"
+        if matched_epoch_efficiency is not None
+        else "N/A"
+    )
+
+    print("\n" + "=" * 64)
     print(f"SERIES SUMMARY ({model_name} | N={world_size} GPUs | {num_epochs} Epochs)")
     print(f"Total Series Wall Time (Train + Val + I/O): {total_series_time:.3f}s")
     print(f"Total Pure Training Time (T_{world_size}):            {total_train_series_time:.3f}s")
-    print(f"Mean Throughput (All Epochs):               {sum(epoch_samples_per_sec_gpu)/num_epochs:.2f} samples/s/GPU")
-    print(f"Steady-State Throughput (Epochs 2..{num_epochs}):      {steady_state_sps:.2f} samples/s/GPU")
-    if scaling_efficiency is not None:
-        print(f"Scaling Efficiency (Es):                    {scaling_efficiency:.2f}% (vs T_1={t1_ref:.3f}s)")
-    else:
-        print("Scaling Efficiency (Es):                    N/A (pass --baseline_t1 from N=1 run to compute)")
-    print("=" * 60)
+    print(f"Mean Throughput (All Epochs):               {mean_sps:.2f} samples/s/GPU")
+    print(f"Steady-State Throughput (Epochs 2..{num_epochs}):       {steady_str}")
+    print(f"Scaling Efficiency Es [100*T_1/(N*T_N)]:     {es_str}")
+    print(f"Matched-Epoch Efficiency [100*T_1,E/(N*T_N)]:{es_matched_str}")
+    print("=" * 64)
 
     summary_df = pd.DataFrame([{
-        'Model': model_name,
-        'Num_GPUs': world_size,
-        'Num_Epochs': num_epochs,
-        'Global_Batch_Size': global_batch_size,
-        'Total_Series_Time_s': round(total_series_time, 4),
-        'Total_Train_Time_TN_s': round(total_train_series_time, 4),
-        'Baseline_T1_s': round(t1_ref, 4) if t1_ref else None,
-        'Scaling_Efficiency_Pct': round(scaling_efficiency, 2) if scaling_efficiency else None,
-        'Mean_Samples_Per_Sec_Per_GPU': round(sum(epoch_samples_per_sec_gpu) / num_epochs, 2),
-        'Steady_State_Samples_Per_Sec_Per_GPU': round(steady_state_sps, 2),
+        'model': model_name,
+        'num_gpus': world_size,
+        'num_epochs': num_epochs,
+        'global_batch_size': global_batch_size,
+        'total_series_time_s': round(total_series_time, 4),
+        'total_train_time_tn_s': round(total_train_series_time, 4),
+        "baseline_t1_1epoch_s": round(baseline_t1, 4) if baseline_t1 is not None else math.nan,
+        'scaling_efficiency_pct': round(scaling_efficiency, 2) if scaling_efficiency else None,
+        "baseline_t1_same_epoch_s": (
+            round(baseline_t1_same_epochs, 4) if baseline_t1_same_epochs is not None else math.nan
+        ),
+        "matched_epoch_efficiency_pct": (
+            round(matched_epoch_efficiency, 2) if matched_epoch_efficiency is not None else math.nan
+        ),
+        'mean_samples_per_sec_per_gpu': round(mean_sps, 2),
+        'steady_state_samples_per_sec_per_gpu': (
+            round(steady_state_sps, 2) if steady_state_sps is not None else math.nan
+        ),
     }])
 
     return summary_df
@@ -94,9 +155,18 @@ def get_gpu_roofline_specs(device: torch.device, world_size: int, is_polaris=Tru
       - peak_mem_bw_gbs:     Peak HBM Memory Bandwidth (GB/s)
       - inter_gpu_bw_gbs:    Unidirectional/Bidirectional Interconnect BW (GB/s)
       - ridge_point_tc:      I_ridge = Peak Compute / Peak Mem BW (FLOPs/Byte)
+    new
+    Returns theoretical hardware ceilings for Roofline analysis:
+      - peak_tflops_tc:    Peak Tensor Core / XMX FP16/BF16/TF32 Compute (TFLOP/s)
+      - peak_tflops_fp32:  Peak non-matrix FP32 Compute (TFLOP/s)
+      - peak_mem_bw_gbs:   Peak HBM Memory Bandwidth per GPU (GB/s)
+      - inter_gpu_bw_gbs:  Inter-GPU / inter-tile interconnect bandwidth (GB/s)
+      - ridge_point_tc:    I_ridge = Peak Compute / Peak Mem BW (FLOPs/Byte)
     """
-    if (not torch.cuda.is_available() and is_polaris) or (not torch.xpu.is_available() and \
-        not is_polaris):
+    cuda_ok = is_polaris and torch.cuda.is_available()
+    xpu_ok = (not is_polaris) and hasattr(torch, "xpu") and torch.xpu.is_available()
+
+    if not (cuda_ok or xpu_ok):
         return {
             "gpu_name": "CPU",
             "peak_tflops_tc": 1.0,
@@ -120,28 +190,23 @@ def get_gpu_roofline_specs(device: torch.device, world_size: int, is_polaris=Tru
     peak_mem_bw_gbs:  Peak memory bandwidth GB/s
     inter_gpu_bw_gbs: Inter GPU bandwidth GB/s
     """
-    # Polaris from (ALCF, 2022), SM = streaming multiprocessor
-    if "A100-SXM4-40GB" in gpu_name or "A100" in gpu_name:
-        peak_tflops_tc = 312.0       # 108 SMs x 4 TC x 512 x 1.41 GHz / 1000
-        peak_tflops_fp32 = 19.5      # 108 SMs x 64 cores x 2 FLOPs x 1.41 GHz / 1000
-        peak_mem_bw_gbs = 1555.0     # 5 stacks x 1024 x 2.43e9 (GB/s)
-        # NVLink: 12 links x 25 GB/s
+    if "A100" in gpu_name:
+        peak_tflops_tc = 312.0
+        peak_tflops_fp32 = 19.5
+        peak_mem_bw_gbs = 1555.0
         inter_gpu_bw_gbs = 600.0 if world_size > 1 else 0.0
-    # Aurora from (Allcock et al., 2025) section 2
-    elif "Intel Data Center GPU Max 1550":
-        peak_tflops_tc = 839.0       # 128 X^e cores x 8 XMX: 512 x 1024/1000 x 1.6
-        peak_tflops_fp32 = 52.4      # 128 X^e cores x 8 XMX: 32 x 1024/1000 x 1.6
-        peak_mem_bw_gbs = 3276.8     # 8 HBM2e x 4 tiles x 1024/1000
-        # 8 X^e link ports per gpu x 4 tiles: 53 GB/s x 8, 25 GB/s x 8
+    elif "Data Center GPU Max" in gpu_name or "Max 1550" in gpu_name or "PVC" in gpu_name:
+        peak_tflops_tc = 839.0
+        peak_tflops_fp32 = 52.4
+        peak_mem_bw_gbs = 3276.8
         inter_gpu_bw_gbs = 424.0 if world_size > 1 else 200.0
     else:
-        # fallback analytical estimation from CUDA device properties
-        peak_tflops_fp32 = (props.multi_processor_count * 128 * 1.4e9 * 2) / 1e12
+        sm_count = getattr(props, "multi_processor_count", 64)
+        peak_tflops_fp32 = (sm_count * 128 * 1.4e9 * 2) / 1e12
         peak_tflops_tc = peak_tflops_fp32 * 8.0
         peak_mem_bw_gbs = 1000.0
         inter_gpu_bw_gbs = 300.0 if world_size > 1 else 0.0
 
-    # Ridge Point (FLOPs/Byte) = Peak Compute (FLOP/s) / Peak Memory BW (Bytes/s)
     ridge_point_tc = (peak_tflops_tc * 1e12) / (peak_mem_bw_gbs * 1e9)
 
     return {
@@ -168,6 +233,7 @@ def profile_step_flops_and_bytes(
     communication payload for Roofline modeling.
     """
     raw_model = model.module if hasattr(model, "module") else model
+    was_training = raw_model.training
     raw_model.eval()
 
     # unpack sample batch depending on loader structure (x, y) or (x, y, mask)
@@ -178,8 +244,9 @@ def profile_step_flops_and_bytes(
     else:
         raise ValueError("Unexpected batch structure from train_loader")
 
-    batch_n = x.shape[0]
-    bytes_per_elem = 2 if use_amp else 4  # FP16 AMP vs FP32
+    batch_n = max(int(x.shape[0]), 1)
+    bytes_per_elem = 2 if use_amp else 4
+    amp_device_type = "xpu" if device.type == "xpu" else ("cuda" if device.type == "cuda" else "cpu")
 
     # measure forward + backward FLOPs
     flop_counter = FlopCounterMode(display=False)
@@ -190,7 +257,7 @@ def profile_step_flops_and_bytes(
         loss.backward()
 
     raw_model.zero_grad(set_to_none=True)
-    raw_model.train()
+    raw_model.train(was_training)
 
     total_batch_flops = flop_counter.get_total_flops()
     flops_per_sample = total_batch_flops / batch_n
@@ -258,7 +325,7 @@ def compute_epoch_roofline_metrics(
     total_local_bytes = local_samples * profile_stats["mem_bytes_per_sample"]
 
     # calc attained per GPU performance (TFLOP/s) & cluster aggregate performance
-    attained_tflops_per_gpu = (total_local_flops / train_time_s) / 1e12
+    attained_tflops_per_gpu = (total_local_flops / max(train_time_s, 1e-9)) / 1e12
     attained_cluster_tflops = attained_tflops_per_gpu * world_size
 
     # calc single GPU Roofline ceilings (Williams et al. Eq. 1)
@@ -268,7 +335,7 @@ def compute_epoch_roofline_metrics(
     single_gpu_roofline_tflops = min(compute_ceiling_tflops, mem_ceiling_tflops)
 
     # attained memory bandwidth (GB/s)
-    attained_mem_bw_gbs = (total_local_bytes / train_time_s) / 1e9
+    attained_mem_bw_gbs = (total_local_bytes / max(train_time_s, 1e-9)) / 1e9
 
     # calc inter-GPU communication line & multi-GPU effective Roofline
     if world_size > 1 and hw_specs["inter_gpu_bw_gbs"] > 0:
@@ -283,9 +350,11 @@ def compute_epoch_roofline_metrics(
         inter_gpu_comm_ceiling_tflops = (hw_specs["inter_gpu_bw_gbs"] * comm_intensity) / 1000.0
 
         # combined multi-GPU Roofline ceiling (Compute/HBM ceiling degraded by Comm overhead)
-        ideal_compute_time_s = (total_local_flops / 1e12) / single_gpu_roofline_tflops
-        multi_gpu_roofline_tflops = (total_local_flops / 1e12) / (ideal_compute_time_s + est_comm_time_s)
-        comm_overhead_pct = (est_comm_time_s / train_time_s) * 100.0
+        ideal_compute_time_s = (total_local_flops / 1e12) / max(single_gpu_roofline_tflops, 1e-9)
+        multi_gpu_roofline_tflops = (total_local_flops / 1e12) / max(
+            ideal_compute_time_s + est_comm_time_s, 1e-9
+        )
+        comm_overhead_pct = (est_comm_time_s / max(train_time_s, 1e-9)) * 100.0
     else:
         total_comm_bytes = 0.0
         est_comm_time_s = 0.0
@@ -303,9 +372,10 @@ def compute_epoch_roofline_metrics(
         ceilings["Comm-Bound (Inter-GPU)"] = inter_gpu_comm_ceiling_tflops
     bottleneck_regime = min(ceilings, key=ceilings.get)
 
-    roofline_efficiency_pct = (attained_tflops_per_gpu / multi_gpu_roofline_tflops) * 100.0
-    peak_compute_util_pct = (attained_tflops_per_gpu / compute_ceiling_tflops) * 100.0
-    peak_membw_util_pct = (attained_mem_bw_gbs / hw_specs["peak_mem_bw_gbs"]) * 100.0
+    active_roofline = multi_gpu_roofline_tflops if world_size > 1 else single_gpu_roofline_tflops
+    roofline_efficiency_pct = (attained_tflops_per_gpu / max(active_roofline, 1e-9)) * 100.0
+    peak_compute_util_pct = (attained_tflops_per_gpu / max(compute_ceiling_tflops, 1e-9)) * 100.0
+    peak_membw_util_pct = (attained_mem_bw_gbs / max(hw_specs["peak_mem_bw_gbs"], 1e-9)) * 100.0
 
     return {
         "Arithmetic_Intensity_FLOPs_Byte": round(ai, 2),
@@ -338,7 +408,8 @@ def series_level_roofline_summary(
     global_batch_size: int,
     local_samples_per_epoch: float,
     profile_stats: dict,
-    hw_specs: dict
+    hw_specs: dict,
+    run_label: str | None = None
 ) -> pd.DataFrame:
     """
     Aggregates series-level Roofline metrics across all epochs (both pure training
@@ -350,40 +421,44 @@ def series_level_roofline_summary(
     total_series_local_bytes = local_samples_per_epoch * num_epochs * profile_stats["mem_bytes_per_sample"]
 
     # train-only series sustained performance vs Total wall-clock series performance
-    train_series_tflops_gpu = (total_series_local_flops / total_train_series_time) / 1e12
-    total_series_tflops_gpu = (total_series_local_flops / total_series_time) / 1e12
+    train_series_tflops_gpu = (total_series_local_flops / max(total_train_series_time, 1e-9)) / 1e12
+    total_series_tflops_gpu = (total_series_local_flops / max(total_series_time, 1e-9)) / 1e12
 
-    train_series_membw_gbs = (total_series_local_bytes / total_train_series_time) / 1e9
-    total_series_membw_gbs = (total_series_local_bytes / total_series_time) / 1e9
+    train_series_membw_gbs = (total_series_local_bytes / max(total_train_series_time, 1e-9)) / 1e9
+    total_series_membw_gbs = (total_series_local_bytes / max(total_series_time, 1e-9)) / 1e9
 
     mean_multi_roofline = df_ep["Multi_GPU_Roofline_TFLOPS"].mean()
     mean_single_roofline = df_ep["Single_GPU_Roofline_TFLOPS"].mean()
+    ref_ceiling = mean_multi_roofline if world_size > 1 else mean_single_roofline
+
+    label = run_label or f"{hw_specs['gpu_name']}_{world_size}gpu"
 
     return pd.DataFrame([{
+        "hardware": label,
         "GPU_Architecture": hw_specs["gpu_name"],
         "Num_GPUs": world_size,
         "Global_Batch_Size": global_batch_size,
-        "Num_Epochs": num_epochs,
-        "Arithmetic_Intensity_FLOPs_Byte": round(profile_stats["arithmetic_intensity"], 2),
-        "Ridge_Point_FLOPs_Byte": round(hw_specs["ridge_point_tc"], 2),
-        "FLOPs_Per_Sample_GFLOP": round(profile_stats["flops_per_sample"] / 1e9, 3),
-        "Mem_Bytes_Per_Sample_MB": round(profile_stats["mem_bytes_per_sample"] / 1e6, 3),
-        "Single_GPU_Roofline_Ceiling_TFLOPS": round(mean_single_roofline, 3),
-        "Multi_GPU_Roofline_Ceiling_TFLOPS": round(mean_multi_roofline, 3),
-        "InterGPU_Comm_Ceiling_TFLOPS": round(df_ep["InterGPU_Comm_Ceiling_TFLOPS"].mean(), 3),
-        "Peak_Compute_Ceiling_TFLOPS": round(hw_specs["peak_tflops_tc"], 2),
-        "Peak_Mem_BW_Ceiling_GBs": round(hw_specs["peak_mem_bw_gbs"], 2),
-        "InterGPU_BW_Ceiling_GBs": round(hw_specs["inter_gpu_bw_gbs"], 2),
-        "Train_Series_Attained_TFLOPS_Per_GPU": round(train_series_tflops_gpu, 3),
-        "Train_Series_Cluster_TFLOPS": round(train_series_tflops_gpu * world_size, 3),
-        "Total_Series_Attained_TFLOPS_Per_GPU": round(total_series_tflops_gpu, 3),
-        "Train_Series_Mem_BW_GBs": round(train_series_membw_gbs, 2),
-        "Total_Series_Mem_BW_GBs": round(total_series_membw_gbs, 2),
-        "Mean_Roofline_Efficiency_Pct": round(df_ep["Roofline_Efficiency_Pct"].mean(), 2),
-        "Train_Series_Roofline_Efficiency_Pct": round((train_series_tflops_gpu / mean_multi_roofline) * 100.0, 2),
-        "Total_Series_Roofline_Efficiency_Pct": round((total_series_tflops_gpu / mean_multi_roofline) * 100.0, 2),
-        "Total_Est_Comm_Time_s": round(df_ep["Est_Comm_Time_s"].sum(), 4),
-        "Mean_Comm_Overhead_Pct": round(df_ep["Comm_Overhead_Pct"].mean(), 2),
+        "Num_Epochs": int(num_epochs),
+        "Arithmetic_Intensity_FLOPs_Byte": profile_stats["arithmetic_intensity"],
+        "Ridge_Point_FLOPs_Byte": hw_specs["ridge_point_tc"],
+        "FLOPs_Per_Sample_GFLOP": profile_stats["flops_per_sample"] / 1e9,
+        "Mem_Bytes_Per_Sample_MB": profile_stats["mem_bytes_per_sample"] / 1e6,
+        "Single_GPU_Roofline_Ceiling_TFLOPS": mean_single_roofline,
+        "Multi_GPU_Roofline_Ceiling_TFLOPS": mean_multi_roofline,
+        "InterGPU_Comm_Ceiling_TFLOPS": df_ep["InterGPU_Comm_Ceiling_TFLOPS"].mean(),
+        "Peak_Compute_Ceiling_TFLOPS": hw_specs["peak_tflops_tc"],
+        "Peak_Mem_BW_Ceiling_GBs": hw_specs["peak_mem_bw_gbs"],
+        "InterGPU_BW_Ceiling_GBs": hw_specs["inter_gpu_bw_gbs"],
+        "Train_Series_Attained_TFLOPS_Per_GPU": train_series_tflops_gpu,
+        "Train_Series_Cluster_TFLOPS": train_series_tflops_gpu * world_size,
+        "Total_Series_Attained_TFLOPS_Per_GPU": total_series_tflops_gpu,
+        "Train_Series_Mem_BW_GBs": train_series_membw_gbs,
+        "Total_Series_Mem_BW_GBs": total_series_membw_gbs,
+        "Mean_Roofline_Efficiency_Pct": (train_series_tflops_gpu / max(ref_ceiling, 1e-9)) * 100.0,
+        "Train_Series_Roofline_Efficiency_Pct": (train_series_tflops_gpu / max(ref_ceiling, 1e-9)) * 100.0,
+        "Total_Series_Roofline_Efficiency_Pct": (total_series_tflops_gpu / max(ref_ceiling, 1e-9)) * 100.0,
+        "Total_Est_Comm_Time_s": df_ep["Est_Comm_Time_s"].sum(),
+        "Mean_Comm_Overhead_Pct": df_ep["Comm_Overhead_Pct"].mean(),
         "Dominant_Bottleneck": df_ep["Bottleneck_Regime"].mode()[0],
     }])
 

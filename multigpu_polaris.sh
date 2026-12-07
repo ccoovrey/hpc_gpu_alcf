@@ -25,5 +25,7 @@ echo "Running on node: $(hostname)"
 echo "Using Python: $(which python)"
 
 # execute training script using torchrun for multi-gpu
+# we need baseline_t1 and baseline_t1_same_epochs from single gpu
 torchrun --numa-binding node --nproc_per_node=${N_GPUS} multigpu_polaris.py \
---epochs 1 --baseline_t1 210 --batch_size 64 --train 7500 --valid 2500
+--epochs 1 --baseline_t1 210 --baseline_t1_same_epochs 210 --batch_size 64  \
+--train 7500 --valid 2500

@@ -34,6 +34,8 @@ WORLD_SIZE=4
 PPN=2
 
 # execute training using mpiexec for Intel XPU / oneCCL integration
+# we need baseline_t1 and baseline_t1_same_epochs from single gpu
 # using rank 8 to eliminate worker contention
 mpiexec -n ${WORLD_SIZE} --ppn ${PPN} --cpu-bind depth -d 8 python multigpu_aurora.py \
---epochs 3 --baseline_t1 904 --batch_size 64 --train 7500 --valid 2500
+--epochs 3 --baseline_t1 904 --baseline_t1_same_epochs 904 --batch_size 64 --train 7500 \
+--valid 2500

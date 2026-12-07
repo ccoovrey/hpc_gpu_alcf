@@ -3,6 +3,8 @@ pytorch_simple_test.*
 .env
 **/__pycache__/
 *.pyc
+*.ipynb_checkpoints/
+*.pdf
 singlegpu_polaris.*
 multigpu_polaris.*
 singlegpu_aurora.*

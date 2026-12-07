@@ -97,6 +97,8 @@ dist.init_process_group(
     world_size=world_size
 )
 
+run_label = 'Aurora_4GPU'
+
 def main():
     # set up argument parser
     parser = argparse.ArgumentParser(description="Train Multi-GPU UNet-V2 model")
@@ -135,12 +137,20 @@ def main():
         default=None,
         help="Baseline T1 (default: None)"
     )
+    # baseline t1 same epochs
+    parser.add_argument(
+        "--baseline_t1_same_epochs",
+        type=int,
+        default=None,
+        help="Baseline T1 Same Epochs (default: None)"
+    )
     args = parser.parse_args()
     num_epochs = args.epochs
     batch_size = args.batch_size
     train_size = args.train
     valid_size = args.valid
     baseline_t1 = args.baseline_t1
+    baseline_t1_same_epochs = args.baseline_t1_same_epochs
 
     # define default batch_size if not defined
     if batch_size is None:
@@ -149,6 +159,10 @@ def main():
     # optional: pass T_1 (seconds) when running N > 1 GPUs
     if baseline_t1 is not None:
         baseline_t1 = baseline_t1 * 1.0
+
+    # define baseline t1 same epochs if not None
+    if baseline_t1_same_epochs is not None:
+        baseline_t1_same_epochs = baseline_t1_same_epochs * 1.0
 
     ## setup hpc scaling thruput metrics
     # treat CLI batch_size as Global Batch Size for Strong Scaling
@@ -272,11 +286,12 @@ def main():
 
     # create a DataFrame to hold data
     df = pd.DataFrame(columns=[
-        'Epoch', 'Num_GPUs', 'Global_Batch_Size', 'Local_Batch_Size',
+        'hardware',
+        'epoch', 'num_gpus', 'global_batch_size', 'local_batch_size',
         'Train Loss', 'Validation Loss',
         # scaling thruput (Goyal et al., 2017)
-        'Train_Time_s', 'Val_Time_s',
-        'Total_Epoch_Time_s', 'Samples_Per_Sec_Per_GPU', 'Total_Samples_Per_Sec',
+        'train_time_s', 'val_time_s',
+        'total_epoch_time_s', 'samples_per_sec_per_gpu', 'total_samples_per_sec',
         # hardware utilization (Williams et al., 2009)
         'Arithmetic_Intensity_FLOPs_Byte', 'Ridge_Point_FLOPs_Byte',
         'Attained_TFLOPS_Per_GPU', 'Attained_Cluster_TFLOPS',
@@ -398,17 +413,18 @@ def main():
 
         # append the losses and metrics for this epoch to the DataFrame
         row_dict = {
-            'Epoch': epoch,
-            'Num_GPUs': world_size,
-            'Global_Batch_Size': global_batch_size,
-            'Local_Batch_Size': local_batch_size,
+            'hardware': run_label,
+            'epoch': epoch,
+            'num_gpus': world_size,
+            'global_batch_size': global_batch_size,
+            'local_batch_size': local_batch_size,
             'Train Loss': train_loss,
             'Validation Loss': val_loss,
-            'Train_Time_s': round(train_time, 4),
-            'Val_Time_s': round(val_time, 4),
-            'Total_Epoch_Time_s': round(total_epoch_time, 4),
-            'Samples_Per_Sec_Per_GPU': round(samples_per_sec_per_gpu, 2),
-            'Total_Samples_Per_Sec': round(total_samples_per_sec, 2),
+            'train_time_s': round(train_time, 4),
+            'val_time_s': round(val_time, 4),
+            'total_epoch_time_s': round(total_epoch_time, 4),
+            'samples_per_sec_per_gpu': round(samples_per_sec_per_gpu, 2),
+            'total_samples_per_sec': round(total_samples_per_sec, 2),
             'Arithmetic_Intensity_FLOPs_Byte': roofline_metrics['Ridge_Point_FLOPs_Byte'],
             'Attained_TFLOPS_Per_GPU': roofline_metrics['Attained_Cluster_TFLOPS'],
             'Mem_Ceiling_TFLOPS': roofline_metrics['Compute_Ceiling_TFLOPS'],
@@ -450,7 +466,9 @@ def main():
                                             total_series_time, num_epochs,
                                             global_batch_size,
                                             world_size=world_size,
-                                            baseline_t1=baseline_t1
+                                            baseline_t1=baseline_t1,
+                                            baseline_t1_same_epochs=baseline_t1_same_epochs,
+                                            epoch_sample_counts_per_gpu=epoch_samples_per_sec_gpu
         )
         summary_df.to_csv(hpc_scale_path, index=False)
 
@@ -464,7 +482,8 @@ def main():
             global_batch_size=global_batch_size,
             local_samples_per_epoch=local_samples,
             profile_stats=profile_stats,
-            hw_specs=hw_specs
+            hw_specs=hw_specs,
+            run_label=run_label
         )
         roofline_summary_df.to_csv(hpc_hardware_path, index=False)
 

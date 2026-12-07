@@ -49,6 +49,8 @@ OUTPUT_DEPTH = os.getenv("OUTPUT_DEPTH")
 OUTPUT_INTENSITY = os.getenv("OUTPUT_INTENSITY")
 OUTPUT_MR = os.getenv("OUTPUT_MR")
 
+run_label = 'Aurora_1GPU'
+
 def main():
     # set up argument parser
     parser = argparse.ArgumentParser(description="Train UNet-V2 model")
@@ -80,15 +82,27 @@ def main():
         default=2500,
         help="Validation image size (default: 2500)"
     )
+    # baseline t1
+    parser.add_argument(
+        "--baseline_t1",
+        type=int,
+        default=None,
+        help="Baseline T1 (default: None)"
+    )
     args = parser.parse_args()
     num_epochs = args.epochs
     batch_size = args.batch_size
     train_size = args.train
     valid_size = args.valid
+    baseline_t1 = args.baseline_t1
 
     # define default batch_size if not defined
     if batch_size is None:
         batch_size = 64
+
+    # define baseline t1 if not None
+    if baseline_t1 is not None:
+        baseline_t1 = baseline_t1 * 1.0
 
     # single XPU setup for Aurora
     rank = 0
@@ -183,11 +197,12 @@ def main():
 
     # create a DataFrame to hold data for scaling thruput and hardware util
     df = pd.DataFrame(columns=[
-        'Epoch', 'Num_GPUs', 'Global_Batch_Size', 'Local_Batch_Size',
+        'hardware',
+        'epoch', 'num_gpus', 'global_batch_size', 'local_batch_size',
         'Train Loss', 'Validation Loss',
         # scaling thruput (Goyal et al., 2017)
-        'Train_Time_s', 'Val_Time_s',
-        'Total_Epoch_Time_s', 'Samples_Per_Sec_Per_GPU', 'Total_Samples_Per_Sec',
+        'train_time_s', 'val_time_s',
+        'total_epoch_time_s', 'samples_per_sec_per_gpu', 'total_samples_per_sec',
         # hardware utilization (Williams et al., 2009)
         'Arithmetic_Intensity_FLOPs_Byte', 'Ridge_Point_FLOPs_Byte',
         'Attained_TFLOPS_Per_GPU', 'Attained_Cluster_TFLOPS',
@@ -292,17 +307,18 @@ def main():
 
         # append epoch row to DataFrame
         row_dict = {
-            'Epoch': epoch,
-            'Num_GPUs': world_size,
-            'Global_Batch_Size': global_batch_size,
-            'Local_Batch_Size': local_batch_size,
+            'hardware': run_label,
+            'epoch': epoch,
+            'num_gpus': world_size,
+            'global_batch_size': global_batch_size,
+            'local_batch_size': local_batch_size,
             'Train Loss': train_loss,
             'Validation Loss': val_loss,
-            'Train_Time_s': round(train_time, 4),
-            'Val_Time_s': round(val_time, 4),
-            'Total_Epoch_Time_s': round(total_epoch_time, 4),
-            'Samples_Per_Sec_Per_GPU': round(samples_per_sec_per_gpu, 2),
-            'Total_Samples_Per_Sec': round(total_samples_per_sec, 2),
+            'train_time_s': round(train_time, 4),
+            'val_time_s': round(val_time, 4),
+            'total_epoch_time_s': round(total_epoch_time, 4),
+            'samples_per_sec_per_gpu': round(samples_per_sec_per_gpu, 2),
+            'total_samples_per_sec': round(total_samples_per_sec, 2),
             'Arithmetic_Intensity_FLOPs_Byte': roofline_metrics['Ridge_Point_FLOPs_Byte'],
             'Attained_TFLOPS_Per_GPU': roofline_metrics['Attained_Cluster_TFLOPS'],
             'Mem_Ceiling_TFLOPS': roofline_metrics['Compute_Ceiling_TFLOPS'],
@@ -338,7 +354,9 @@ def main():
     summary_df = series_level_scale_eff(epoch_samples_per_sec_gpu,
                                         total_train_series_time,
                                         total_series_time, num_epochs,
-                                        global_batch_size
+                                        global_batch_size,
+                                        baseline_t1=baseline_t1,
+                                        epoch_sample_counts_per_gpu=epoch_samples_per_sec_gpu
     )
     summary_df.to_csv(hpc_scale_path, index=False)
 
@@ -352,7 +370,8 @@ def main():
         global_batch_size=global_batch_size,
         local_samples_per_epoch=local_samples,
         profile_stats=profile_stats,
-        hw_specs=hw_specs
+        hw_specs=hw_specs,
+        run_label=run_label
     )
     roofline_summary_df.to_csv(hpc_hardware_path, index=False)
 
