@@ -26,4 +26,5 @@ echo "Running on node: $(hostname)"
 echo "Using Python: $(which python)"
 
 # Execute training script (baseline_t1 for epochs > 1)
-python gpu_aurora.py --epochs 3 --batch_size 64 --train 7500 --valid 2500
+python gpu_aurora.py --baseline_t1 34 --epochs 3 --batch_size 64 \
+--train 7500 --valid 2500

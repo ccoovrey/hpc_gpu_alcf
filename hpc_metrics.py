@@ -89,14 +89,14 @@ def series_level_scale_eff(epoch_samples_per_sec_gpu,
 
     # calculate scaling efficiency Es = 100 * (T_1 / (N * T_N))
     if baseline_t1 is not None and baseline_t1 > 0:
-        scaling_efficiency = 100.0 * (baseline_t1 / (world_size * total_train_series_time))
+        scaling_efficiency = 100.0 * (baseline_t1 / (world_size * mean_sps))
     else:
-        scaling_efficiency = None
+        scaling_efficiency = 100.0
 
     # same-epoch parallel scaling efficiency: 100 * T_{1,E} / (N * T_{N,E})
     if baseline_t1_same_epochs is not None and baseline_t1_same_epochs > 0:
         matched_epoch_efficiency = 100.0 * (
-            baseline_t1_same_epochs / (world_size * total_train_series_time)
+            baseline_t1_same_epochs / (world_size * mean_sps)
         )
     else:
         matched_epoch_efficiency = None

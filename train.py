@@ -1,7 +1,6 @@
 # regular train, validate, test
 import time
 import torch
-import random
 import numpy as np
 from tqdm import tqdm
 import torch.nn as nn
@@ -63,7 +62,6 @@ def train_fn(loader, model, optimizer, loss_fn, scaler, device, svd_filter=False
 
 
         # forward (Float 16 training), changed this like DDPM
-        #with torch.amp.autocast(device, dtype=torch.bfloat16):
         with torch.amp.autocast(device.type, dtype=torch.bfloat16):
             if svd_filter: targets = filter_target_by_svd_energy(targets, device)
             predictions = model(data)
@@ -97,7 +95,6 @@ def val_fn(loader, model, loss_fn, device):
             data, targets = data.to(device=device), targets.to(device=device)
 
             # match training precision for validation
-            #with torch.amp.autocast(device, dtype=torch.bfloat16):
             with torch.amp.autocast(device.type, dtype=torch.bfloat16):
                 predictions = model(data)
                 loss = loss_fn(predictions, targets)
