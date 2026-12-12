@@ -18,6 +18,7 @@ dependencies = [
     "python-dotenv>=1.2.2",
     "scikit-image>=0.26.0",
     "scikit-learn>=1.8.0",
+    "scipy>=1.18.1",
     "seaborn>=0.13.2",
     "torch>=2.10.0",
     "torchdiffeq>=0.2.5",
